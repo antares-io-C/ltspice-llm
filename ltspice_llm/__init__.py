@@ -71,7 +71,7 @@ from .parasitics import (
     mlcc_dc_bias_derating,
 )
 
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 __all__ = [
     "LTSpiceAdapter",
     "SimulationResult",

@@ -81,3 +81,46 @@ def test_measured_numbers_in_prose_and_tables_are_the_same_in_both_guides():
 def test_the_two_guides_link_to_each_other():
     assert (DOCS / "KILAVUZ.md").read_text(encoding="utf-8").count("[GUIDE.md](GUIDE.md)") == 1
     assert (DOCS / "GUIDE.md").read_text(encoding="utf-8").count("[KILAVUZ.md](KILAVUZ.md)") == 1
+
+
+# README.md aynı zamanda PyPI sayfasıdır (pyproject "readme"). PyPI göreli bağlantıyı çözmez: 1.9.0'ın README'si
+# PyPI'ın işleyicisiyle (readme_renderer 46.0) işlenince 36 göreli href/src olduğu gibi kaldı, yani kırık (2026-12-13).
+REPO = DOCS.parent
+_REPO_LINK = re.compile(r"https://(?:github\.com/antares-io-C/ltspice-llm/(?P<kind>blob|tree)"
+                        r"|raw\.githubusercontent\.com/antares-io-C/ltspice-llm)/main/(?P<path>[^#?]*)(?:#(?P<anchor>.*))?")
+
+
+def _readme_targets():
+    """README.md'deki bütün hedefler: markdown bağlantıları ve HTML href/src/srcset; kod blokları dışında."""
+    text = re.sub(r"^```.*?^```", "", (REPO / "README.md").read_text(encoding="utf-8"), flags=re.S | re.M)
+    return (re.findall(r"\]\(\s*([^)\s]+)", text)  # başlıklı bağlantı da: [a](b "c")
+            + re.findall(r"^\[[^\]]+\]:\s*(\S+)", text, flags=re.M)  # referans tanımı: [a]: b
+            + re.findall(r'\b(?:href|src|srcset)="([^"]*)"', text))
+
+
+def _anchors(path):
+    """GitHub'ın başlık çapaları: küçük harf, noktalama atılır, boşluk tire olur."""
+    text = re.sub(r"^```.*?^```", "", path.read_text(encoding="utf-8"), flags=re.S | re.M)
+    return {re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
+            for title in re.findall(r"^#{1,6} (.+)$", text, flags=re.M)}
+
+
+def test_readme_links_work_on_pypi():
+    targets = _readme_targets()
+    assert len(targets) > 30  # bağlantılar gerçekten okundu
+    assert [t for t in targets if not t.startswith(("https://", "#"))] == []
+    in_page = [t[1:] for t in targets if t.startswith("#")]
+    assert in_page and set(in_page) <= _anchors(REPO / "README.md")
+
+
+def test_readme_links_into_the_repository_point_at_something_that_exists():
+    """Mutlak bağlantı yanlış yazılınca da yeşil görünmesin: dosya blob, klasör tree, görsel raw; çapa hedefte başlıktır."""
+    links = [_REPO_LINK.fullmatch(t) for t in _readme_targets() if re.match(r"https://[^/]*github", t)]
+    assert len(links) > 30 and None not in links
+    for link in links:
+        target = REPO / link["path"]
+        assert target.is_dir() if link["kind"] == "tree" else target.is_file(), link[0]
+        if link["anchor"]:
+            assert link["anchor"] in _anchors(target), link[0]
+    assert {link["path"] for link in links if link["kind"] is None} == {"docs/assets/logo-dark.svg",
+                                                                        "docs/assets/logo-light.svg"}

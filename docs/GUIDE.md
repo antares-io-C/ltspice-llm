@@ -124,7 +124,7 @@ ltspice-llm/
 │   └── mutants.py                # Measures test strength with hand-picked mutants
 ├── tests/                        # Tests, Hypothesis property tests, real LTspice log samples (tests/data/)
 ├── .github/workflows/tests.yml   # CI: scripts/check.py (tests that do not need LTspice)
-├── .github/workflows/release.yml # on a v* tag: builds and checks the package (does not publish)
+├── .github/workflows/release.yml # on a v* tag: builds, checks and publishes to PyPI (by hand: TestPyPI)
 ├── interactive_designer.py       # Interactive terminal interface (CLI, open the GUI with [G])
 ├── pyproject.toml                # Package configuration (version: ltspice_llm.__version__)
 ├── CHANGELOG.md

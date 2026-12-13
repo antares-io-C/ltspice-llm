@@ -124,7 +124,7 @@ ltspice-llm/
 │   └── mutants.py                # Elle seçilmiş mutantlarla test gücü ölçümü
 ├── tests/                        # Testler, Hypothesis property testleri, gerçek LTspice log örnekleri (tests/data/)
 ├── .github/workflows/tests.yml   # CI: scripts/check.py (LTspice gerektirmeyen testler)
-├── .github/workflows/release.yml # v* etiketinde paketi kurar ve denetler (yayımlamaz)
+├── .github/workflows/release.yml # v* etiketinde paketi kurar, denetler, PyPI'a yayımlar (elle: TestPyPI)
 ├── interactive_designer.py       # İnteraktif terminal arayüzü (CLI, [G] ile GUI açma)
 ├── pyproject.toml                # Paket konfigürasyonu (sürüm: ltspice_llm.__version__)
 ├── CHANGELOG.md

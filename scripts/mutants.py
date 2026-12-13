@@ -26,12 +26,14 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COPY_DIRS = ["ltspice_llm", "tests", "scripts", ".claude/hooks", ".claude/skills", ".claude/agents", ".agents", "examples"]
+COPY_DIRS = ["ltspice_llm", "tests", "scripts", ".claude/hooks", ".claude/skills", ".claude/agents", ".agents", "examples", ".github",
+             "docs/assets"]
 # docs/ bütünüyle kopyalanmaz: docs/references altında indirilen büyük üretici belgeleri durabilir (git dışı).
 # .claude/settings.json: tests/test_harness.py iki ajanın hook kayıtlarını karşılaştırır.
 # docs/references'ın betiği ve manifesti: tests/test_fetch_references.py ve TA'nın bağımlılık taraması onları okur.
 COPY_FILES = ["interactive_designer.py", "pyproject.toml", "CHANGELOG.md", "README.md", "docs/KILAVUZ.md", "docs/GUIDE.md",
-              ".claude/settings.json", "docs/references/fetch_references.py", "docs/references/manifest.json"]
+              ".claude/settings.json", "docs/references/fetch_references.py", "docs/references/manifest.json",
+              "README.tr.md", "LICENSE", "CONTRIBUTING.md"]  # son satır: tests/test_docs.py README'nin hedeflerini arar
 
 Q = ["tests/test_quantizer.py", "tests/test_properties.py"]
 NET = ["tests/test_regressions.py", "tests/test_properties.py", "tests/test_cpu_guard.py"]
@@ -2396,6 +2398,26 @@ MUTANTS = [
      'tezgâh: spec belirsizliği yokken çöker', ['tests/test_bench.py']),
     ('ltspice_llm/bench.py', '        table=bench_table(comparison, unit, scale, decimals),', '        table=bench_table(comparison),',
      'tezgâh: rapor bölümü birimi tabloya geçirmez', ['tests/test_bench.py']),
+    ('.github/workflows/release.yml', "    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')", "    if: startsWith(github.ref, 'refs/tags/v')",
+     "yayın: etikette elle başlatma gerçek PyPI'a yazar", ['tests/test_release_workflow.py']),
+    ('.github/workflows/release.yml', 'permissions:\n  contents: read', 'permissions:\n  contents: read\n  id-token: write',
+     'yayın: yayımlama yetkisi bütün işlerde', ['tests/test_release_workflow.py']),
+    ('.github/workflows/release.yml', '          repository-url: https://test.pypi.org/legacy/\n', '',
+     "yayın: TestPyPI denemesi gerçek PyPI'a gider", ['tests/test_release_workflow.py']),
+    ('README.md', '](https://github.com/antares-io-C/ltspice-llm/blob/main/CHANGELOG.md)', '](CHANGELOG.md)',
+     "README: göreli bağlantı PyPI'da kırık", ['tests/test_docs.py']),
+    ('README.md', '/blob/main/examples/01_basic_simulation.py)', '/blob/main/examples/01_basic.py)',
+     'README: mutlak bağlantı olmayan dosyayı gösterir', ['tests/test_docs.py']),
+    ('README.md', '#comparing-two-circuits)', '#compare-two-circuits)',
+     'README: bağlantının çapası hedefte yok', ['tests/test_docs.py']),
+    ('.github/workflows/release.yml', '; exit 1; }', '; }',
+     'yayın: sürümü tutmayan etiket de yayımlanır', ['tests/test_release_workflow.py']),
+    ('.github/workflows/release.yml', 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262', 'actions/checkout@main',
+     'yayın: paketi kuran eylem sabit değil', ['tests/test_release_workflow.py']),
+    ('README.md', '](https://github.com/antares-io-C/ltspice-llm/blob/main/CHANGELOG.md)', '](https://github.com/antares-io-C/ltspice_llm/blob/main/CHANGELOG.md)',
+     'README: bağlantıda depo adı yanlış', ['tests/test_docs.py']),
+    ('README.md', '](https://github.com/antares-io-C/ltspice-llm/blob/main/CHANGELOG.md)', '](CHANGELOG.md "Sürümler")',
+     'README: başlıklı göreli bağlantı', ['tests/test_docs.py']),
 ]
 
 

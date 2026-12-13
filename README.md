@@ -1,11 +1,11 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-    <img src="docs/assets/logo-light.svg" alt="ltspice-llm" height="72">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/antares-io-C/ltspice-llm/main/docs/assets/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/antares-io-C/ltspice-llm/main/docs/assets/logo-light.svg" alt="ltspice-llm" height="72">
   </picture>
 </h1>
 
-<p align="center"><a href="README.tr.md">Türkçe</a> · <b>English</b></p>
+<p align="center"><a href="https://github.com/antares-io-C/ltspice-llm/blob/main/README.tr.md">Türkçe</a> · <b>English</b></p>
 
 <p align="center"><b>Let your language model run LTspice.</b></p>
 
@@ -27,52 +27,52 @@ LLM or Python ──(circuit)──► ltspice-llm ──► LTspice (in the bac
 - **Simulate a netlist and get the numbers back.** LTspice runs headless; `.meas` results, the operating point and
   errors come back as a Python dict. You also get warnings for values LTspice reads differently from what was written,
   without an error: `1M` on a resistor (milli, not mega), `4Farads` (femto), a micro sign broken by UTF-8 (`Âµ`, also
-  in a schematic), and a node connected to a single pin. [examples/01_basic_simulation.py](examples/01_basic_simulation.py)
+  in a schematic), and a node connected to a single pin. [examples/01_basic_simulation.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/01_basic_simulation.py)
 - **Plot waveforms.** Save `.tran` traces as PNG; the plotting tools can also return the image as Base64 for
-  multimodal models. [examples/02_waveform_plotting.py](examples/02_waveform_plotting.py)
+  multimodal models. [examples/02_waveform_plotting.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/02_waveform_plotting.py)
 - **Give a model LTspice as tools.** 10 tool schemas in OpenAI, Anthropic, Gemini or generic format, checked offline
   against the official SDKs' type definitions;
-  `handle_tool_call` runs the model's tool calls. [examples/03_llm_function_calling_demo.py](examples/03_llm_function_calling_demo.py)
+  `handle_tool_call` runs the model's tool calls. [examples/03_llm_function_calling_demo.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/03_llm_function_calling_demo.py)
 - **Run the tool loop without writing it.** `AutonomousCircuitAgent` calls your model function, runs the tools it asks
   for and stops when the model stops calling tools. The example plays the model from a script, so it needs no API key.
-  [examples/08_agent_loop_with_scripted_llm.py](examples/08_agent_loop_with_scripted_llm.py)
+  [examples/08_agent_loop_with_scripted_llm.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/08_agent_loop_with_scripted_llm.py)
 - **Tune a value to a target.** Bisection on one parameter until a `.meas` result is within tolerance of the target.
-  [examples/04_closed_loop_tuning.py](examples/04_closed_loop_tuning.py)
+  [examples/04_closed_loop_tuning.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/04_closed_loop_tuning.py)
 - **Follow a filter design through the tools.** A 10 kHz Sallen-Key low-pass: AC analysis with the −3 dB point, Bode
   plot, step response. The tool calls are scripted.
-  [examples/05_filter_design_walkthrough.py](examples/05_filter_design_walkthrough.py)
+  [examples/05_filter_design_walkthrough.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/05_filter_design_walkthrough.py)
 - **Round to standard values, sweep temperature, diagnose a failure.** E24 rounding, a `.step temp` sweep with
   min/max/mean/std per measurement, and a diagnosis of a deliberately broken circuit.
-  [examples/07_quantization_sweep_and_diagnosis.py](examples/07_quantization_sweep_and_diagnosis.py)
+  [examples/07_quantization_sweep_and_diagnosis.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/07_quantization_sweep_and_diagnosis.py)
 - **Sweep and run in parallel.** `run_sweep` runs a parameter sweep as a single LTspice `.step` run; `run_batch` runs
   independent circuits at the same time and caps the solver threads so the instances do not livelock.
-  [examples/10_performance_fast_paths.py](examples/10_performance_fast_paths.py)
+  [examples/10_performance_fast_paths.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/10_performance_fast_paths.py)
 - **Watch LTspice runs live in a browser.** With `LTSPICE_LLM_EVENTS=1`, `python -m ltspice_llm.monitor` serves a local
   page: running circuits with their stage, threads and growing `.raw`, the core budget, and finished runs with the thread
-  count and method read from the LTspice log. [docs/GUIDE.md](docs/GUIDE.md#watching-runs-live-in-a-browser)
+  count and method read from the LTspice log. [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md#watching-runs-live-in-a-browser)
 - **See your schematics in the browser.** `python -m ltspice_llm.monitor --asc <folder>` draws each `.asc` with the
   symbols from LTspice's library. It redraws within a second of a save, in LTspice or from code.
-  [docs/GUIDE.md](docs/GUIDE.md#viewing-schematics-live)
+  [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md#viewing-schematics-live)
 - **Check a formula against LTspice and write a report.** A single-file HTML report with waveforms, measurement tables
-  and reliability checks. [examples/15_hotplug_damping_validation.py](examples/15_hotplug_damping_validation.py)
+  and reliability checks. [examples/15_hotplug_damping_validation.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/15_hotplug_damping_validation.py)
 - **Compare two runs and export waveforms.** `compare_circuits` tells which netlist variables differ between two
   simulated circuits and gives the before/after difference of their `.meas` results; `export_waveforms_csv` writes
   `.raw` traces to CSV for Excel, MATLAB or pandas. Both are in the extended tool set (`include_extended=True`).
-  [docs/GUIDE.md](docs/GUIDE.md#comparing-two-circuits)
+  [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md#comparing-two-circuits)
 - **Check the phase and gain margin of a feedback loop.** Break the loop with an AC source (Middlebrook injection) and
   run `.ac`; `raw_loop_margins` gives the gain crossover, phase margin and gain margin for each step and lists every
   crossing. The `analyze_loop_stability` tool lets a model do the same (extended set). Tested against an LTspice run of
   a three-pole loop whose margins are known in closed form. The example measures how a capacitive load lowers the
   phase margin of an op-amp follower and how an isolation resistor restores it.
-  [examples/22_loop_stability_capacitive_load.py](examples/22_loop_stability_capacitive_load.py),
-  [docs/GUIDE.md](docs/GUIDE.md#phase-and-gain-margin-of-a-feedback-loop)
+  [examples/22_loop_stability_capacitive_load.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/22_loop_stability_capacitive_load.py),
+  [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md#phase-and-gain-margin-of-a-feedback-loop)
 - **Read LTspice 26.2's automatic FRA (`.fra`), also for switching converters.** Each FRA device's crossover, phase
   margin and gain margin arrive in the result's `fra` field, with the reason when a margin was not measured and the
   device's errors (a run with no FRA device, which LTspice reports with exit code 0, is a failure). `fra_margins`
   recomputes the margins at full resolution from the Bode file, and `analyze_loop_stability` reads it without nodes.
   Tested on LTspice 26.2.1 logs: a three-pole loop matches the closed form, and ADI's LTC3306A example agrees with
   LTspice's own figures. The example also measures how much `loadstate` shortens later runs of a switching
-  converter. [examples/24_fra_loop_gain.py](examples/24_fra_loop_gain.py), [tests/test_fra.py](tests/test_fra.py)
+  converter. [examples/24_fra_loop_gain.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/24_fra_loop_gain.py), [tests/test_fra.py](https://github.com/antares-io-C/ltspice-llm/blob/main/tests/test_fra.py)
 - **Check results against specs.** Write the limits down and let the code decide: `verify_specs` compares a
   simulated circuit's `.meas` results with `min`/`max` limits and returns PASS, FAIL or UNVERIFIED per
   measurement, with the margin to the nearest limit. Every step of a stepped run is checked, and a measurement
@@ -80,25 +80,25 @@ LLM or Python ──(circuit)──► ltspice-llm ──► LTspice (in the bac
   (JCGM 106), and a source; `numerical_check` reruns the circuit with tighter solver settings and adds the
   change to the guard band. A stepped corner run names the `.step` values of the worst step, and `model_specs`
   checks the model against its datasheet first: if it fails, a design pass becomes UNVERIFIED.
-  [docs/GUIDE.md](docs/GUIDE.md#checking-results-against-specs)
+  [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md#checking-results-against-specs)
 - **Compare bench measurements with the simulation.** `compare_bench` reads the readings from the hardware (CSV or
   JSONL), puts each next to the `.meas` result of the same name and decides whether they agree within the stated
   uncertainties; a reading with no uncertainty gets no verdict. `bench_study` adds a "Measured on the hardware"
-  section to the report. [docs/GUIDE.md](docs/GUIDE.md#comparing-bench-measurements-with-the-simulation)
+  section to the report. [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md#comparing-bench-measurements-with-the-simulation)
 - **Read trace lengths from a KiCad board.** `read_kicad_board` reads a `.kicad_pcb` file without KiCad, finds the
   shortest trace path between two pads and turns it into an R/L/C model for the netlist, with the dielectric and
   copper thickness taken from the board's stackup; the `read_board_trace` tool lets a model do the same. The reader
   only reads the board file and was checked against KiCad's own computation. The end-to-end example puts the path into
   a supply circuit and measures its DC drop and the dip at a load step in LTspice.
-  [examples/21_board_trace_to_simulation.py](examples/21_board_trace_to_simulation.py),
-  [docs/GUIDE.md](docs/GUIDE.md#reading-a-trace-path-from-a-kicad-board)
+  [examples/21_board_trace_to_simulation.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/21_board_trace_to_simulation.py),
+  [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md#reading-a-trace-path-from-a-kicad-board)
 - **Turn results into slides and animated GIFs.** Two agent skills build an editable `.pptx` deck and looping waveform
   GIFs from simulation results; the end-to-end example runs LTspice and produces the report, two GIFs and a deck.
-  [examples/19_simulation_to_slides.py](examples/19_simulation_to_slides.py),
+  [examples/19_simulation_to_slides.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/19_simulation_to_slides.py),
   [agent skills](#agent-skills-slides-and-animated-gifs)
 
 Also included: reading, editing and generating `.asc` schematics and finding unconnected pins
-(see [docs/GUIDE.md](docs/GUIDE.md)).
+(see [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md)).
 
 ## ltspice-llm or LTspice's own MCP server?
 
@@ -119,6 +119,13 @@ ltspice-llm is for programs that drive LTspice without a window:
 
 You need Windows, Python 3.10 or newer, and LTspice installed separately
 ([download from Analog Devices](https://www.analog.com/en/resources/design-tools-and-calculators/ltspice-simulator.html)).
+
+```bash
+pip install ltspice-llm
+```
+
+The examples, the agent skills and the tests are in the repository, not in the package. To use them, install from a
+clone:
 
 ```bash
 git clone https://github.com/antares-io-C/ltspice-llm.git
@@ -221,7 +228,7 @@ print(outcome["final_message"])
 `from_anthropic` keeps Claude's thinking blocks, and `to_anthropic` sends every earlier turn back unchanged: current
 Claude models tie their thinking to the conversation, and an edited history loses it or is rejected. The same module
 has converters for OpenAI (`to_openai`, `from_openai`) and Gemini (`to_gemini`, `from_gemini`). To try the loop without
-an API key, run [examples/08_agent_loop_with_scripted_llm.py](examples/08_agent_loop_with_scripted_llm.py), which
+an API key, run [examples/08_agent_loop_with_scripted_llm.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/08_agent_loop_with_scripted_llm.py), which
 plays the model from a script.
 
 The tool descriptions and the messages in tool results are in Turkish, and so is the agent's default system prompt.
@@ -229,7 +236,7 @@ The tool descriptions and the messages in tool results are in Turkish, and so is
 
 ## Examples
 
-All 15 runnable examples are in [examples/](examples/). There is also an interactive terminal interface:
+All 15 runnable examples are in [examples/](https://github.com/antares-io-C/ltspice-llm/tree/main/examples/). There is also an interactive terminal interface:
 `python interactive_designer.py`. The code comments and the detailed documentation are in Turkish.
 
 ## Agent skills: slides and animated GIFs
@@ -237,15 +244,15 @@ All 15 runnable examples are in [examples/](examples/). There is also an interac
 Two [Agent Skills](https://agentskills.io/specification) turn simulation results into material for other people.
 Their scripts don't import `ltspice_llm`; they need `pip install -e ".[media]"` (python-pptx, Pillow).
 
-- [narrative-pptx](.agents/skills/narrative-pptx/SKILL.md): an editable `.pptx` deck from a JSON story spec
+- [narrative-pptx](https://github.com/antares-io-C/ltspice-llm/blob/main/.agents/skills/narrative-pptx/SKILL.md): an editable `.pptx` deck from a JSON story spec
   (assertion headlines, seven layouts, annotated charts, speaker notes), plus a geometry and visual check.
   `python .agents/skills/narrative-pptx/scripts/deck_builder.py .agents/skills/narrative-pptx/assets/example_spec.json -o deck.pptx`
   builds the sample deck.
-- [explainer-gif](.agents/skills/explainer-gif/SKILL.md): looping GIFs from waveforms or parameter sweeps that stay
+- [explainer-gif](https://github.com/antares-io-C/ltspice-llm/blob/main/.agents/skills/explainer-gif/SKILL.md): looping GIFs from waveforms or parameter sweeps that stay
   readable in a slide (poster frame, slow motion at edges, latched callouts, minimum text time), plus a validator.
 
-[examples/19_simulation_to_slides.py](examples/19_simulation_to_slides.py) runs LTspice and produces the report,
-two GIFs and a deck end to end. A third skill, [verify-review](.agents/skills/verify-review/SKILL.md), checks an AI
+[examples/19_simulation_to_slides.py](https://github.com/antares-io-C/ltspice-llm/blob/main/examples/19_simulation_to_slides.py) runs LTspice and produces the report,
+two GIFs and a deck end to end. A third skill, [verify-review](https://github.com/antares-io-C/ltspice-llm/blob/main/.agents/skills/verify-review/SKILL.md), checks an AI
 review's claims against LTspice measurements before applying them.
 
 The skills live in `.agents/skills/`, where Antigravity and other Agent Skills clients find them. Claude Code reads
@@ -288,15 +295,15 @@ python scripts/check.py --full   # tests and examples against a real LTspice
 
 ## More
 
-- [docs/GUIDE.md](docs/GUIDE.md): every feature, API details, performance measurements, the livelock
-  guard and the full list of known limitations (Turkish original: [docs/KILAVUZ.md](docs/KILAVUZ.md))
-- [docs/](docs/) (Turkish): measurement-backed lessons on LTspice and performance
-- [CHANGELOG.md](CHANGELOG.md): release history
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to contribute
+- [docs/GUIDE.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/GUIDE.md): every feature, API details, performance measurements, the livelock
+  guard and the full list of known limitations (Turkish original: [docs/KILAVUZ.md](https://github.com/antares-io-C/ltspice-llm/blob/main/docs/KILAVUZ.md))
+- [docs/](https://github.com/antares-io-C/ltspice-llm/tree/main/docs/) (Turkish): measurement-backed lessons on LTspice and performance
+- [CHANGELOG.md](https://github.com/antares-io-C/ltspice-llm/blob/main/CHANGELOG.md): release history
+- [CONTRIBUTING.md](https://github.com/antares-io-C/ltspice-llm/blob/main/CONTRIBUTING.md): how to contribute
 
 ## License
 
-AGPL-3.0-or-later since 1.9.0; the full text is in [LICENSE](LICENSE). Versions up to 1.8.0 were released under
+AGPL-3.0-or-later since 1.9.0; the full text is in [LICENSE](https://github.com/antares-io-C/ltspice-llm/blob/main/LICENSE). Versions up to 1.8.0 were released under
 GPL-3.0-or-later and stay under it. If you run a modified version as a service over a network, the AGPL requires you
 to offer its source code to the users of that service. Copyright © 2026 ltspice-llm contributors.
 

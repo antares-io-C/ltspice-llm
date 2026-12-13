@@ -1,5 +1,14 @@
 # Değişiklik Günlüğü
 
+## 1.9.1 — 2026-12-13
+
+PyPI'daki ilk sürüm: `pip install ltspice-llm`. Kütüphanenin kodu 1.9.0 ile aynı.
+
+- `.github/workflows/release.yml` yayımlar: `v*` etiketi PyPI'a, elle başlatma TestPyPI'a. Trusted Publishing
+  kullanılır, depoda parola ya da API anahtarı yoktur; yayımlama yetkisi yalnız yayımlama işlerindedir.
+- README.md'nin bağlantıları mutlak: PyPI sayfası README'den üretilir ve göreli bağlantıyı çözmez (1.9.0'ın
+  README'sinde logo dahil 36 hedef kırık kalıyordu). Yeni testler hedeflerin ve çapaların var olduğunu denetler.
+
 ## 1.9.0 — 2026-12-13
 
 Lisans (1.9.0'dan itibaren): GPL-3.0-or-later yerine AGPL-3.0-or-later. AGPL, GPL'ye tek bir madde ekler (§13):

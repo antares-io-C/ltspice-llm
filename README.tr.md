@@ -120,6 +120,12 @@ Gerekenler: Windows, Python 3.10 ya da üstü ve ayrıca kurulmuş bir LTspice
 ([Analog Devices'tan indirin](https://www.analog.com/en/resources/design-tools-and-calculators/ltspice-simulator.html)).
 
 ```bash
+pip install ltspice-llm
+```
+
+Örnekler, ajan skill'leri ve testler pakette değil, depodadır. Onları kullanmak için depoyu klonlayıp kurun:
+
+```bash
 git clone https://github.com/antares-io-C/ltspice-llm.git
 cd ltspice-llm
 pip install -e .
