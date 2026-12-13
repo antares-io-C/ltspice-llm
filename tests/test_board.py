@@ -867,6 +867,29 @@ def checks():
     return module
 
 
+def test_kicad_python_is_found_in_a_per_user_install(checks, tmp_path, monkeypatch):
+    """winget (KiCad.KiCad 10.0.8, 2026-12-09) KiCad'i kullanıcı başına kurdu: Program Files'ta değil,
+    %LOCALAPPDATA%/Programs/KiCad/10.0/bin/python.exe (ölçüldü). Bu kurulum da bulunmalı; iki kurulum varsa
+    en yeni sürüm seçilir."""
+    monkeypatch.delenv("KICAD_PYTHON", raising=False)
+    machine, user = tmp_path / "Program Files", tmp_path / "Local"
+    monkeypatch.setenv("ProgramFiles", str(machine))
+    monkeypatch.setenv("LOCALAPPDATA", str(user))
+
+    def install(root, version):
+        exe = root / "KiCad" / version / "bin" / "python.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"")
+        return exe
+
+    per_user = install(user / "Programs", "10.0")
+    assert checks.find_kicad_python() == per_user
+    install(machine, "9.0")
+    assert checks.find_kicad_python() == per_user
+    newer = install(machine, "10.1")
+    assert checks.find_kicad_python() == newer
+
+
 @pytest.mark.timeout(600)
 def test_fresh_kicad_witness_agrees_with_the_reader(checks, capsys):
     """KiCad kuruluysa test kartlarını geçici kopyada KiCad'e yeniden hesaplatır (examples/20)."""

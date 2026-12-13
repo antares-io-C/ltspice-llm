@@ -175,6 +175,42 @@ def test_every_required_third_party_import_is_a_declared_dependency():
     assert missing == {}
 
 
+# Paket dışı betiklerin pip'ten kurulamayan importları: kicad_oracle.py KiCad'in kendi Python'uyla koşar (pcbnew ve
+# wx yalnız orada var; betiğin belge dizesi ve examples/20_kicad_board_checks.py). Muafiyet dosyaya bağlı.
+NOT_FROM_PIP = {"examples/kicad_oracle.py": {"pcbnew", "wx"}}
+
+
+def test_every_required_third_party_import_in_scripts_is_declared_somewhere():
+    """Paket dışındaki betiklerin (örnekler, kapı betikleri, skill'ler, hook'lar, testler, docs) korumasız her üçüncü
+    taraf importu pyproject'te zorunlu ya da isteğe bağlı bir bağımlılık olmalı. Bağlam (2026-12-08, yeni makine):
+    docs/references/fetch_references.py ``pymupdf``'yi, scripts/flows.py ``coverage``'ı içe aktarıyordu ama ikisi de
+    hiçbir listede yoktu; depoyu yeni kuran biri ModuleNotFoundError alıyordu."""
+    import importlib.metadata
+
+    root = Path(__file__).parent.parent
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    block = re.search(r"^dependencies = \[(.*?)^\]", pyproject, re.MULTILINE | re.DOTALL).group(1)
+    extras = re.search(r"^\[project\.optional-dependencies\]\n(.*?)^\[", pyproject, re.MULTILINE | re.DOTALL).group(1)
+    declared = {d.lower().replace("_", "-")
+                for d in re.findall(r'^\s*"([A-Za-z0-9_.-]+)', block + extras, re.MULTILINE)}
+    scripts = [root / "interactive_designer.py"] + [
+        p for top in ("examples", "scripts", "docs", "tests", ".agents", ".claude")
+        for p in sorted((root / top).rglob("*.py")) if "__pycache__" not in p.parts]
+    local = {p.stem for p in scripts} | {"ltspice_llm"}
+    assert {"fetch_references", "flows", "kicad_oracle"} <= local  # tarama bu betiklere ulaşıyor
+    dists = importlib.metadata.packages_distributions()
+    missing = {}
+    for path in scripts:
+        rel = path.relative_to(root).as_posix()
+        for module in _required_imports(path.read_text(encoding="utf-8")):
+            if module in sys.stdlib_module_names or module in local or module in NOT_FROM_PIP.get(rel, ()):
+                continue
+            names = {n.lower().replace("_", "-") for n in dists.get(module, [module])}
+            if not names & declared:
+                missing.setdefault(module, []).append(rel)
+    assert missing == {}
+
+
 def test_optimize_multi_parameters_raises_without_scipy_instead_of_a_silent_single_run(monkeypatch):
     """Eski hata: scipy yokken başlangıç noktasını bir kez koşup "yakınsamadı" diye dönüyordu (hata görünmüyordu)."""
     monkeypatch.setitem(sys.modules, "scipy", None)

@@ -124,6 +124,7 @@ ltspice-llm/
 │   └── mutants.py                # Measures test strength with hand-picked mutants
 ├── tests/                        # Tests, Hypothesis property tests, real LTspice log samples (tests/data/)
 ├── .github/workflows/tests.yml   # CI: scripts/check.py (tests that do not need LTspice)
+├── .github/workflows/release.yml # on a v* tag: builds and checks the package (does not publish)
 ├── interactive_designer.py       # Interactive terminal interface (CLI, open the GUI with [G])
 ├── pyproject.toml                # Package configuration (version: ltspice_llm.__version__)
 ├── CHANGELOG.md
@@ -283,6 +284,30 @@ margins = stability_margins(freq_hz, loop_gain)  # the same calculation on your 
 - The `analyze_loop_stability` tool does the same for a model (extended set). The tests check it against an LTspice run of a three-pole loop whose margins are known in closed form.
 - End-to-end example: [examples/22_loop_stability_capacitive_load.py](../examples/22_loop_stability_capacitive_load.py) measures how a capacitive load lowers the phase margin of an op-amp follower and how an isolation resistor restores it, and checks the result against the overshoot of the step response.
 
+### Automatic FRA (LTspice 26.2)
+
+LTspice 26.2 can break and measure the loop itself. Put an FRA device `@1 out in` in the loop, with `out` the low-impedance side and `in` the high-impedance side, and make `.fra` the only analysis command. A circuit that does not switch is measured with small-signal AC from 1 Hz to 1 GHz; a switching converter is measured in the time domain once it has settled. Syntax: ADI CIRCUIT-ELEMENTS-REFERENCE "Frequency Response Analyzer".
+
+```python
+from ltspice_llm import LTSpiceAdapter, fra_margins
+
+run = LTSpiceAdapter().run_netlist(netlist, circuit_name="buck", treat_as_text=True)
+for entry in run.fra:
+    # {"instance": "@1", "source": "bode", "crossover_hz": ..., "phase_margin_deg": ..., "gain_margin_db": ...,
+    #  "phase_crossover_hz": ..., "not_measured": [...], "problems": [...], "bode_raw": ".../buck.fra_1.raw", ...}
+    if entry["bode_raw"]:
+        margins = fra_margins(entry["bode_raw"])  # full resolution, from the Bode file
+```
+
+- The log line is rounded: the phase margin to 0.1°, the frequency to 0.1 Hz below 1 kHz, 1 Hz in kHz and 1 kHz above (LTspice writes "Megahertz", never MHz or GHz). `fra_margins` recomputes the margins from `<circuit>.fra_<device>.raw`. LTspice's `gain_1` trace is -T, so the loop gain is `T = -gain_1`; on ADI's LTC3306A example the result matches LTspice's own figures.
+- A margin that was not measured is absent, and `not_measured` says why ("Gain Margin not measured (phase does not cross 0 degrees)"). The device's errors are in `problems`. A run without an FRA device fails, although LTspice returns exit code 0 and writes no `Error:` prefix. A device that analysed nothing (its `delay` is after `Tstop`) gives a warning, and its Bode file has no points.
+- A stepped run writes no result line per device: the margins of each step come from LTspice's `PhaseMargin_1`/`GainMargin_1` table (`"source": "step_table"`, with `step` and `params`). Its Bode file is stepped too, and `fra_margins` refuses it.
+- An impedance device (`zm`) writes no margin line; `fra_margins` refuses its `impedance_<device>` trace.
+- Without nodes, the `analyze_loop_stability` tool reads the run's `.fra_*.raw` files; with nodes it uses the `.ac` method above.
+- `.fra` together with `.tran` or `.ac` fails with "More than one analysis specified."
+- The tests use LTspice 26.2.1 logs: a three-pole loop checked against the closed form, ADI's LTC3306A example and every error format ([tests/test_fra.py](../tests/test_fra.py)).
+- End-to-end example: [examples/24_fra_loop_gain.py](../examples/24_fra_loop_gain.py) compares FRA, the `.ac` method and the closed form, and measures `.fra savestate` / `loadstate` on ADI's LTC3306A example.
+
 ### Checking results against specs
 
 Whether a circuit works is decided by limits written down in advance, not by reading the numbers. `check_specs` compares `.meas` results with `min`/`max` limits; the `verify_specs` tool does the same for a model from a simulated circuit's log (extended set).
@@ -306,6 +331,31 @@ report = check_specs([run.measurements], specs)
 - With `numerical_check` the tool runs the circuit twice more, with `reltol=1e-4` and with Gear, compression off (`plotwinsize=0`), and adds the largest change of each measurement to its guard band. `reltol` is not an accuracy guarantee, so the effect of the solver settings is measured, not assumed. If a rerun fails, or Gear does not show in its log, the spec cannot be verified.
 - Corners: one run says nothing about the tolerance, temperature and supply corners, so the tool warns when only a single run was checked (unless a spec already failed). Run the corners with `.step`, or with `simulate_monte_carlo`. Each result then names the `.step` values of its worst step in `worst_params`, read from the log.
 - Validate the model first. `model_specs` takes limits in the same format for the model itself, checked against its datasheet, such as an op-amp's GBW or a regulator's dropout. They are measured in `model_circuit` (by default the same circuit). If they do not all pass, the design's `PASS` results become `UNVERIFIED`, because they rest on a model nobody checked; a `FAIL` stays. `require_model(report, model_report)` does the same in code.
+
+### Comparing bench measurements with the simulation
+
+A simulation is not a measurement: a report lists what has to be measured on the hardware. When those readings come
+in, `compare_bench` puts each one next to the `.meas` result of the same name and decides with the rules of
+`check_specs`. A reading agrees when |bench - simulation| <= U_bench + U_model (the uncertainties add linearly, the
+bound is inclusive). With no uncertainty given there is no decision (UNVERIFIED), because with zero uncertainty every
+difference would be a disagreement. With `specs`, the bench value is also checked against the limits, with the
+instrument's uncertainty added to the guard band.
+
+```python
+from ltspice_llm import BenchReading, bench_study, compare_bench, load_bench_readings
+
+readings = load_bench_readings("bench.csv")  # name,value,unit,uncertainty,conditions,instrument,date,source
+# or: [BenchReading("ripple", 0.018, "V", uncertainty=0.001, conditions="VIN 12 V, 2 A", instrument="LAB-42")]
+result = adapter.run_netlist(netlist, circuit_name="buck")
+comparison = compare_bench(readings, result, specs={"ripple": {"max": 0.030, "source": "R-12"}},
+                           model_uncertainty={"ripple": "2m"})
+comparison["agreement"], comparison["spec_verdict"]  # PASS / FAIL / UNVERIFIED
+report.add_study(bench_study(comparison, unit="mV", scale=1e-3))  # "Measured on the hardware" section
+```
+
+Bench values are plain numbers, as an instrument or a spreadsheet exports them: no SPICE suffix is read (`1M` is milli
+in SPICE and usually mega in a lab note). A CSV separated by `;` (a Turkish Excel export) uses a decimal comma. In a
+stepped run, `step` picks the step that matches the bench conditions; the step average is never used.
 
 ### Reading a trace path from a KiCad board
 
@@ -501,6 +551,11 @@ only raises the theoretical ceiling to ~3.3x; the 2.0-2.4x of `run_batch` is clo
 | --- | --- | --- | --- | --- |
 | Speedup (worst repeat) | **2.39x** | 2.38x | 1.79x | 1.93x |
 
+On a non-hybrid desktop processor the result is reversed. AMD Ryzen 5 5600X (6 cores / 12 logical processors),
+LTspice 26.2.1, the same 12-job load, worst repeat: 4 × 3 → 3.06x, 6 × 2 → 3.91x, 12 × 1 → **6.19x**
+(`python examples/10_performance_fast_paths.py --scaling`). The default of 4 instances leaves half of the gain on that
+machine; for many independent circuits, choose `run_batch(jobs, max_workers=...)` by measuring on your own machine.
+
 > For a parameter sweep of a single circuit, use **`run_sweep`**, not `run_batch`: LTspice's own
 > `.step` runs in a single process.
 
@@ -585,6 +640,8 @@ python scripts/isolation.py [hedef ...]    # each test alone: finds tests that d
 Warnings count as errors and a single test is cut off at 120 s (`pyproject.toml`). `tests/test_properties.py` contains the Hypothesis
 property tests; with `HYPOTHESIS_PROFILE=ci` it tries 1000 examples.
 
+**Why CI does not run LTspice.** The GitHub Actions jobs run only the tests that do not need LTspice; the LTspice gate (`--full`) runs on the developer's own machine. LTspice's license (ADI Software License Agreement, `License.txt` in the LTspice folder) allows internal use (§1). §4 forbids making the software available to any third party, time-sharing included, and distributing it: a public workflow that caches or uploads the installer distributes it, and running it on machines that GitHub hosts could count as making it available to a third party. §5 forbids publishing the results of benchmark or comparison tests without ADI's written consent, and a public repository's CI logs are public. This is a reading of the license, not legal advice; ADI's written permission would change it.
+
 | File | Does it need LTspice? |
 | --- | --- |
 | `test_integration_ltspice.py`, `test_integration_reference.py`, `test_adapter.py` | Yes (skipped if it is not installed) |
@@ -604,15 +661,15 @@ The logs under `tests/data/` are real LTspice 26.1.1 outputs; they test the pars
 ## ⚠️ Known Limitations
 
 - `optimize_single_parameter` is for a single parameter and a monotonic measurement; since binary search is sequential, its iterations cannot be parallelized. For several parameters and targets use `optimize_multi_parameters` (Nelder-Mead).
-- The parallelism measurements were made on a single machine (i7-1255U, hybrid 2P+8E); the gain depends heavily on the processor. `.options threads=N` is an undocumented directive in LTspice; it was verified on LTspice 26.1.1, and its behavior may change in other versions.
+- The parallelism measurements were made on two machines (i7-1255U, hybrid 2P+8E; Ryzen 5 5600X, 6 cores / 12 logical processors); the gain depends heavily on the processor (see the Performance section). `.options threads=N` is an undocumented directive in LTspice; it was verified on LTspice 26.1.1 and 26.2.1 (`examples/12_ltspice_reference_checks.py`), and its behavior may change in other versions.
 - The livelock protection coordinates only the runs started through this library (same user, same `LTSPICE_LLM_SLOT_DIR`). Simulations started by hand in the LTspice interface, or LTspice runs of other tools, are not included in the budget; only the stall watchdog is active against them. The thread count of an LTspice window opened with `open_in_gui` also cannot be controlled.
 - The stall watchdog senses progress from file growth. A very large circuit whose operating point calculation takes longer than `stall_timeout` may be wrongly considered stalled and re-run with `threads=1` (the result is still correct, it is only slower); for such circuits, increase `stall_timeout`.
 - When pruning with `save_signals`, signals that appear in `.meas` lines are kept automatically, but if you later want to plot a signal outside `.meas`, you have to re-run the simulation.
 - The unit of AC `.meas` results depends on `.options meascplxfmt`: in the default (bode) format `mag()` returns dB, in polar/cartesian it is linear. For the exact value independent of the format, use `read_measure_db(result.db_path)`.
 - `inspect_schematic`/`schematic_to_netlist` write a temporary copy of the schematic into its own folder to be able to find local symbols, and delete it immediately (the `-I<path>` switch does not work in LTspice 26.1.1). If the folder cannot be written, the copy is converted in the workspace and only standard symbols are resolved.
-- In a headless run (`-b`), LTspice 26.1.1 skips a symbol it cannot find without a warning: that element does not enter the netlist, there is no trace in the log, and the run looks successful. For this reason a schematic given by file path runs in its own folder; if the folder cannot be written and the run falls back to the workspace, or the symbol really does not exist, the result belongs to the wrong circuit. If in doubt, use `inspect_schematic`: in the same situation it does not produce a netlist and gives an error.
-- When `.op` and `.step` are used together, LTspice writes `.meas` once on the step axis, not per step (26.1.1 log: `vout: V(out)=6.66666650772 at 1000`); use `.tran` or `.dc` for per-step measurements.
+- In a headless run (`-b`), LTspice 26.1.1 and 26.2.1 skip a symbol it cannot find without a warning: that element does not enter the netlist, there is no trace in the log, and the run looks successful. For this reason a schematic given by file path runs in its own folder; if the folder cannot be written and the run falls back to the workspace, or the symbol really does not exist, the result belongs to the wrong circuit. If in doubt, use `inspect_schematic`: in the same situation it does not produce a netlist and gives an error.
+- When `.op` and `.step` are used together, LTspice writes `.meas` once on the step axis, not per step (26.1.1 log: `vout: V(out)=6.66666650772 at 1000`; same behavior in 26.2.1, `examples/12`); use `.tran` or `.dc` for per-step measurements.
 - The AC `.raw` summary gives only the magnitude. The stepped `.raw` summary is limited to the first 3 steps, and the plots to the first 8 steps.
-- macOS (`LTspice.app`) and Linux/Wine support with `LTSPICE_EXE` has been added to the code but has not been tried in these environments; the tests were run only on Windows + LTspice 26.1.1.
+- macOS (`LTspice.app`) and Linux/Wine support with `LTSPICE_EXE` has been added to the code but has not been tried in these environments; the tests were run only on Windows with LTspice 26.1.1 and 26.2.1.
 - Before simulation, the tool layer checks the LLM's netlist with `netlist.file_access_problems` (file accesses in the ADI documents): `.wave`, `.savebias`, `.savestate` that write files and `.tran ... savestate` are rejected; `.include`/`.lib`/`.loadstate`, `file=` and `wavefile=` are rejected only if they point to an absolute path, `~`, `..` or an environment variable (`%VAR%`; LTspice 26.1.1 expands it in an `.include` path, `examples/12` S3). The text after the parameter values are applied is checked. If the input is trusted, use `handle_tool_call(..., allow_file_access=True)` or `AutonomousCircuitAgent(allow_file_access=True)`. Code that calls `LTSpiceAdapter.run_netlist` directly is not checked.
 - The OpenAI/Anthropic/Gemini formats of the tool schemas are produced according to the provider documentation; they are not tested automatically with the live APIs.

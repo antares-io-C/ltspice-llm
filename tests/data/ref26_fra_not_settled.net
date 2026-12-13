@@ -1,0 +1,9 @@
+* slow rc never settles
+V1 in 0 PWL(0 0 1m 1)
+R1 in x 1Meg
+C1 x 0 1u
+E1 y 0 x 0 1
+@1 y z
+R9 z 0 1k
+.fra
+.end

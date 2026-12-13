@@ -237,6 +237,8 @@ class ParsedLog:
     step_parameters: List[Dict[str, float]] = field(default_factory=list)
     #: ``.four`` sonuçları (bkz. `parse_fourier_blocks`)
     fourier: List[Dict[str, Any]] = field(default_factory=list)
+    #: ``.fra`` sonuçları, FRA cihazı (ve adım) başına (bkz. `parse_fra_results`)
+    fra: List[Dict[str, Any]] = field(default_factory=list)
     #: ``convreport``/``.options debugtran`` puanları ve yakınsama hatası ayrıntısı (bkz. `parse_convergence_report`)
     convergence: Dict[str, Any] = field(default_factory=dict)
 
@@ -378,6 +380,194 @@ def parse_fourier_blocks(log_content: str) -> List[Dict[str, Any]]:
     return blocks
 
 
+# --- .fra (LTspice 26.2 otomatik frekans yanıtı analizi). Satır biçimleri: ADI CIRCUIT-ELEMENTS-REFERENCE
+# "Frequency Response Analyzer" > "Results" ve LTspice 26.2.1 logları (tests/data/ref26_fra_*).
+_FRA_INST = r"@[^\s:,']+"
+# Logun birimli frekansı. LTspice 26.2.1 yalnız üç birim yazar (kutup 0,1 Hz ... 1 GHz kayıtları, tests/data/
+# ref26_fra_loop3_k4_*): "0.1 Hz", "1.233 kHz", "1232.820 Megahertz"; mHz ve GHz yok. Başka birim tahmin edilmez,
+# sorun olarak bildirilir.
+_FRA_HZ_UNIT = {"Hz": 1.0, "kHz": 1e3, "Megahertz": 1e6}
+_FRA_UNIT = r"(?P<p>Hz|kHz|Megahertz)\b"
+_FRA_ANALYZED_RE = re.compile(
+    rf"^FRA (?P<inst>{_FRA_INST}): (?P<n>\d+) frequencies analy[sz]ed, (?P<f1>{_NUM}) Hz to (?P<f2>{_NUM}) Hz, "
+    rf"starting at t = (?P<t>{_NUM}) seconds", re.IGNORECASE)
+_FRA_SWEEP_RE = re.compile(
+    rf"^FRA (?P<inst>{_FRA_INST}): f0dB = (?P<f0>{_NUM}) Hz, phase margin = (?P<pm>{_NUM}) deg(?P<rest>.*)$",
+    re.IGNORECASE)
+_FRA_SWEEP_GM_RE = re.compile(rf"gain margin = (?P<gm>{_NUM}) dB at (?P<f>{_NUM}) Hz", re.IGNORECASE)
+_FRA_SWEEP_SLOPE_RE = re.compile(rf"slope (?P<s>{_NUM}) dB/decade", re.IGNORECASE)
+_FRA_INSTANCE_RE = re.compile(rf"^FRA Instance (?P<inst>{_FRA_INST}): (?P<rest>.*)$", re.IGNORECASE)
+_FRA_F0_RE = re.compile(rf"F\(0dB\) = (?P<v>{_NUM}) ?{_FRA_UNIT}")
+_FRA_PM_RE = re.compile(rf"Phase Margin = (?P<v>{_NUM}) degrees")
+_FRA_GM_RE = re.compile(rf"Gain Margin = (?P<v>{_NUM}) dB at (?P<f>{_NUM}) ?{_FRA_UNIT}")
+_FRA_NOT_MEASURED_RE = re.compile(r"(?:[A-Z][a-z]+ )+(?:and (?:[A-Z][a-z]+ )+)?not measured \([^)]*\)")
+_FRA_TONE_RE = re.compile(
+    rf"^FRA - the \.raw file shows (?P<inst>{_FRA_INST})'s tone of (?P<f>{_NUM}) Hz from (?P<t1>{_NUM}) to "
+    rf"(?P<t2>{_NUM}) seconds", re.IGNORECASE)
+_FRA_STEADY_RE = re.compile(rf"^FRA - steady state reached at (?P<t>{_NUM}) seconds", re.IGNORECASE)
+_FRA_FSW_RE = re.compile(rf"^FRA - switching frequency at (?P<t>{_NUM}) seconds: (?P<f>{_NUM}) Hz", re.IGNORECASE)
+_FRA_DEVICE_LINE_RE = re.compile(rf"^FRA (?P<inst>{_FRA_INST}): (?P<rest>.*)$", re.IGNORECASE)
+# Error:/Warning: satırında cihaz: "FRA @1 did not ...", "FRA instance @1 were ...", "Instance @1: only one ..."
+_FRA_PROBLEM_INST_RE = re.compile(rf"\b(?:FRA(?: instance)?|instance) (?P<inst>{_FRA_INST})", re.IGNORECASE)
+_FRA_TABLE_RE = re.compile(r"^(?P<kind>PhaseMargin|GainMargin)_(?P<inst>\w+)$", re.IGNORECASE)
+
+
+def _fra_hz(value: str, unit: str) -> float:
+    return float(value) * _FRA_HZ_UNIT[unit]
+
+
+def _finite(value: Any) -> Optional[float]:
+    return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+def parse_fra_results(
+    log_content: str,
+    stepped_measurements: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+    step_parameters: Optional[List[Dict[str, float]]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    ``.fra`` sonuçları, FRA cihazı (``@1``) başına bir sözlük (steplenmiş koşumda cihaz ve adım başına)::
+
+        {"instance": "@1", "source": "bode", "crossover_hz": 1233.0, "phase_margin_deg": 27.1,
+         "gain_margin_db": 6.0, "phase_crossover_hz": 1732.0,
+         "frequencies_analyzed": 94, "fstart_hz": 1.0, "fend_hz": 1e9, "analysis_start_s": 4.9e-11,
+         "steady_state_s": ..., "switching_frequency_hz": ..., "raw_tone": {"freq_hz", "from_s", "to_s"},
+         "sweep": {...}, "not_measured": [...], "problems": [...], "notes": [...], "step": 1, "params": {...}}
+
+    Pay anahtarları ``stability_margins`` ile aynıdır ve yalnızca LTspice bir sonuç satırı yazdıysa bulunur; ölçülmeyen
+    pay None olur ve nedeni ``not_measured``'dadır (ör. "Gain Margin not measured (phase does not cross 0 degrees)").
+    ``source``: "bode" (``FRA Instance`` satırı, Bode grafiğindeki değerler; 4 anlamlı basamak), "sweep" (``nobode``
+    koşumundaki ``FRA @1: f0dB = ...`` satırı) ya da "step_table" (steplenmiş koşumda LTspice ``FRA Instance`` yerine
+    adım başına ``PhaseMargin_1``/``GainMargin_1`` tablosu yazar; ``inf`` ölçülmedi demektir). İki satır birlikteyse
+    payı Bode satırı verir, otomatik taramanın kendi ölçümü ``sweep``'tedir.
+
+    ``problems``: cihaza ait ``Error:``/``Warning:`` satırları, "could not be measured" ve "nothing was analysed":
+    sonuç ya yok ya da güvenilmez. ``notes``: cihazın öbür bilgi satırları. Empedans (``zm``) koşumu logda pay satırı
+    yazmaz; verisi ``<devre>.fra_<cihaz>.raw``'dadır (``impedance_<cihaz>``).
+    """
+    entries: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    circuit: Dict[int, Dict[str, Any]] = {}  # adım -> kararlı hal zamanı, anahtarlama frekansı
+    step = 0
+
+    def entry(inst: str, at_step: int) -> Dict[str, Any]:
+        key = (inst, at_step)
+        if key not in entries:
+            entries[key] = {"instance": inst, "not_measured": [], "problems": [], "notes": []}
+            if at_step:
+                entries[key]["step"] = at_step
+        return entries[key]
+
+    for raw in log_content.splitlines():
+        line = raw.strip()
+        if LogParser._STEP_INFO_RE.match(line) and "=" in line:
+            step += 1
+            continue
+        if line.lower().startswith(("error:", "warning:")):
+            m = _FRA_PROBLEM_INST_RE.search(line)
+            if m:
+                entry(m.group("inst"), step)["problems"].append(line)
+            continue
+        compiler = LogParser.COMPILER_MSG_PATTERN.match(line)  # "<netlist>(4): FRA Instance @1 has ..."
+        if compiler:
+            m = _FRA_PROBLEM_INST_RE.search(compiler.group(1))
+            if m:
+                entry(m.group("inst"), step)["problems"].append(compiler.group(1).strip())
+            continue
+        if not line or "fra" not in line.lower():
+            continue
+        m = _FRA_STEADY_RE.match(line)
+        if m:
+            circuit.setdefault(step, {})["steady_state_s"] = float(m.group("t"))
+            continue
+        m = _FRA_FSW_RE.match(line)
+        if m:
+            circuit.setdefault(step, {})["switching_frequency_hz"] = float(m.group("f"))
+            continue
+        m = _FRA_TONE_RE.match(line)
+        if m:
+            entry(m.group("inst"), step)["raw_tone"] = {
+                "freq_hz": float(m.group("f")), "from_s": float(m.group("t1")), "to_s": float(m.group("t2"))}
+            continue
+        m = _FRA_INSTANCE_RE.match(line)
+        if m:
+            e, rest = entry(m.group("inst"), step), m.group("rest")
+            f0, pm, gm = _FRA_F0_RE.search(rest), _FRA_PM_RE.search(rest), _FRA_GM_RE.search(rest)
+            not_measured = _FRA_NOT_MEASURED_RE.findall(rest)
+            if f0 or pm or not_measured:
+                e["_bode"] = {
+                    "crossover_hz": _fra_hz(f0.group("v"), f0.group("p")) if f0 else None,
+                    "phase_margin_deg": float(pm.group("v")) if pm else None,
+                    "gain_margin_db": float(gm.group("v")) if gm else None,
+                    "phase_crossover_hz": _fra_hz(gm.group("f"), gm.group("p")) if gm else None,
+                }
+                e["not_measured"].extend(not_measured)
+                if ("F(0dB) =" in rest and not f0) or ("Gain Margin =" in rest and not gm):
+                    e["problems"].append(f"Frekans biçimi tanınmadı (birim Hz, kHz ya da Megahertz değil): {line}")
+            else:
+                e["problems"].append(line)
+            continue
+        m = _FRA_SWEEP_RE.match(line)
+        if m:
+            sweep: Dict[str, Any] = {"crossover_hz": float(m.group("f0")), "phase_margin_deg": float(m.group("pm"))}
+            gm = _FRA_SWEEP_GM_RE.search(m.group("rest"))
+            if gm:
+                sweep["gain_margin_db"], sweep["phase_crossover_hz"] = float(gm.group("gm")), float(gm.group("f"))
+            slope = _FRA_SWEEP_SLOPE_RE.search(m.group("rest"))
+            if slope:
+                sweep["slope_db_per_decade"] = float(slope.group("s"))
+            entry(m.group("inst"), step)["sweep"] = sweep
+            continue
+        m = _FRA_ANALYZED_RE.match(line)
+        if m:
+            entry(m.group("inst"), step).update(
+                frequencies_analyzed=int(m.group("n")), fstart_hz=float(m.group("f1")), fend_hz=float(m.group("f2")),
+                analysis_start_s=float(m.group("t")))
+            continue
+        m = _FRA_DEVICE_LINE_RE.match(line)
+        if m:
+            target = entry(m.group("inst"), step)
+            (target["problems"] if "could not be measured" in line else target["notes"]).append(line)
+
+    for name, rows in (stepped_measurements or {}).items():
+        m = _FRA_TABLE_RE.match(name)
+        if not m:
+            continue
+        gain = m.group("kind").lower() == "gainmargin"
+        for row in rows:
+            at_step = int(row.get("step") or 0)
+            e = entry("@" + m.group("inst"), at_step)
+            bode = e.setdefault("_table", {"crossover_hz": None, "phase_margin_deg": None, "gain_margin_db": None,
+                                           "phase_crossover_hz": None})
+            value, at = _finite(row.get(name)), _finite(row.get("at"))
+            if gain:
+                bode["gain_margin_db"], bode["phase_crossover_hz"] = value, at
+            else:
+                bode["phase_margin_deg"], bode["crossover_hz"] = value, at
+            if value is None:
+                kind = "gain margin" if gain else "phase margin"
+                e["not_measured"].append(f"{m.group('kind')}: inf (LTspice measured no {kind})")
+            if step_parameters and 0 < at_step <= len(step_parameters):
+                e["params"] = dict(step_parameters[at_step - 1])
+
+    results = []
+    for (_, at_step), e in entries.items():
+        for key, value in circuit.get(at_step, {}).items():
+            e.setdefault(key, value)
+        found_bode: Optional[Dict[str, Any]] = e.pop("_bode", None)
+        found_table: Optional[Dict[str, Any]] = e.pop("_table", None)
+        found_sweep: Optional[Dict[str, Any]] = e.get("sweep")
+        if found_bode is not None:
+            e.update(found_bode, source="bode")
+        elif found_table is not None:
+            e.update(found_table, source="step_table")
+        elif found_sweep is not None:
+            e.update({"crossover_hz": found_sweep["crossover_hz"], "phase_margin_deg": found_sweep["phase_margin_deg"],
+                      "gain_margin_db": found_sweep.get("gain_margin_db"),
+                      "phase_crossover_hz": found_sweep.get("phase_crossover_hz")}, source="sweep")
+        results.append(e)
+    return results
+
+
 def _significant(value: float, digits: int) -> float:
     """``digits`` anlamlı basamağa yuvarlar (ölçekten bağımsız; nan ve inf olduğu gibi kalır)."""
     return float(f"{value:.{digits}g}")
@@ -397,6 +587,10 @@ class WaveformSummary:
     downsampled_points: List[float] = field(default_factory=list)
     step: Optional[int] = None  # steplenmiş simülasyonda 1 tabanlı adım numarası
     total_steps: int = 1
+    # Karmaşık (AC) izde faz, derece, LTspice'ın gösterdiği gibi (-180°, 180°]; önizleme genliğinkiyle aynı noktalarda
+    phase_min_deg: Optional[float] = None
+    phase_max_deg: Optional[float] = None
+    phase_points_deg: List[float] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         # Anlamlı basamağa yuvarlanır: ondalık basamak (eskiden 5 ve 4) µA düzeyindeki akımı 0 gösterirdi.
@@ -410,6 +604,10 @@ class WaveformSummary:
             "is_complex": self.is_complex,
             "sampled_trend_preview": [_significant(x, 4) for x in self.downsampled_points],
         }
+        if self.phase_min_deg is not None and self.phase_max_deg is not None:
+            data["phase_min_deg"] = _significant(self.phase_min_deg, 6)
+            data["phase_max_deg"] = _significant(self.phase_max_deg, 6)
+            data["sampled_phase_preview_deg"] = [_significant(x, 4) for x in self.phase_points_deg]
         if self.total_steps > 1:
             data["step"] = self.step
             data["total_steps"] = self.total_steps
@@ -535,6 +733,8 @@ class LogParser:
         "already defined elsewhere",
         "over-defined",
         "need to correct",
+        # LTspice 26.2.1: cihazsız .fra analiz yapmaz, rc=0 ve önek yok (tests/test_fra.py)
+        "requires at least one enabled fra device",
     ]
 
     WARNING_KEYWORDS = [
@@ -809,6 +1009,7 @@ class LogParser:
             step_parameters=step_parameters,
             fourier=fourier,
             convergence=convergence,
+            fra=parse_fra_results(log_content, stepped_measurements, step_parameters),
         )
 
     _STEP_MEAS_START_RE = re.compile(r"^Measurement:\s*([a-zA-Z0-9_]+)", re.IGNORECASE)
@@ -1047,6 +1248,9 @@ class RawParser:
         Önizleme (`downsampled_points`) zamansız verilir ve okuyan onu eşit aralıklı sanır: ``.tran``'da zamanda eşit
         aralıklı noktalardaki doğrusal ara değerdir (LTspice'ın adımı değişken; ölçüm examples/18 T2), diğer
         analizlerde eşit indeks aralıklı noktalardır (``.ac dec`` zaten logaritmik eşit aralıklı).
+
+        Karmaşık (AC) izde değerler genliktir; faz ayrıca verilir (``phase_min_deg``/``phase_max_deg`` ve genlik
+        önizlemesiyle aynı noktalarda ``phase_points_deg``), LTspice'ın gösterdiği gibi (-180°, 180°] aralığında.
         """
         raw = open_raw(raw_path, traces=ALL_TRACES)
         summaries: Dict[str, WaveformSummary] = {}
@@ -1078,6 +1282,7 @@ class RawParser:
                     if not np.any(valid_mask):
                         continue
                     valid_arr = arr[valid_mask]
+                    phase = np.degrees(np.angle(raw_arr))[valid_mask] if is_complex else None
 
                     min_v = float(np.min(valid_arr))
                     max_v = float(np.max(valid_arr))
@@ -1090,15 +1295,17 @@ class RawParser:
                         mean_v = float(np.mean(valid_arr))
                         rms_v = float(np.sqrt(np.mean(valid_arr ** 2)))
 
+                    pick: Optional[np.ndarray] = None  # önizlemenin indeksleri (zamana göre ara değerde yok)
                     if len(valid_arr) <= preview_points:
+                        pick = np.arange(len(valid_arr))
                         downsampled = [float(x) for x in valid_arr]
                     elif weighted is not None and time is not None:  # zaman ekseni geçerli (artan, süre > 0)
                         t_valid = time[valid_mask]
                         grid = np.linspace(t_valid[0], t_valid[-1], preview_points)
                         downsampled = [float(x) for x in np.interp(grid, t_valid, valid_arr)]
                     else:
-                        indices = np.linspace(0, len(valid_arr) - 1, preview_points, dtype=int)
-                        downsampled = [float(valid_arr[i]) for i in indices]
+                        pick = np.linspace(0, len(valid_arr) - 1, preview_points, dtype=int)
+                        downsampled = [float(valid_arr[i]) for i in pick]
 
                     key = name if total_steps == 1 else f"{name} [step {step_pos + 1}]"
                     summaries[key] = WaveformSummary(
@@ -1113,6 +1320,10 @@ class RawParser:
                         downsampled_points=downsampled,
                         step=step_pos + 1 if total_steps > 1 else None,
                         total_steps=total_steps,
+                        phase_min_deg=float(np.min(phase)) if phase is not None else None,
+                        phase_max_deg=float(np.max(phase)) if phase is not None else None,
+                        phase_points_deg=[float(phase[i]) for i in pick] if phase is not None and pick is not None
+                        else [],
                     )
                 except Exception as ex:
                     logger.warning("'%s' sinyali özetlenemedi ve atlandı: %s", name, ex)

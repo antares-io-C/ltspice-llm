@@ -259,6 +259,8 @@ def test_tool_call_without_ltspice_returns_error_not_exception(monkeypatch):
     ("* t\nR1 a 0 1k\n.tran 1m\n.end\n", True),
     ("* t\nR1 a 0 1k\n  .AC dec 10 1 1k\n.end\n", True),
     ("* t\nR1 a 0 1k\n.op\n.end\n", True),
+    # LTspice 26.2 otomatik FRA: .fra bir analiz komutudur (ADI SIMULATION-COMMANDS-REFERENCE ".FRA")
+    ("* t\n@1 y x\nR1 x y 1k\n.fra\n.end\n", True),
 ])
 def test_analysis_directive_detection(text, expected):
     assert bool(_ANALYSIS_DIRECTIVE_RE.search(text)) is expected

@@ -1,0 +1,21 @@
+LTspice 26.2.1 for Windows
+Circuit: C:\ws\ref26_fra_delay_after_tstop.net
+Start Time: Thu Dec 10 10:56:23 2026
+Options:threads=1
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = trap
+Note: a .fra applies its tStop of 0.001 seconds to the settling simulation only; each analysed frequency runs to completion.
+Warning: no frequencies of FRA instance @1 were analysed, because its delay of 0.01 seconds is later than the .fra stop time of 0.001 seconds, which ends the settling simulation first. Raise the stop time past the delay, or give an earlier "delay".
+.OP point found by inspection.
+.OP point found by inspection.
+Note: the settling simulation stopped at 0.001 seconds because it reached the .fra stop time.
+
+Files loaded:
+C:\ws\ref26_fra_delay_after_tstop.net
+
+FRA Instance @1: no time points and no frequencies were recorded; nothing was analysed.
+
+Total elapsed time: 0.044 seconds.

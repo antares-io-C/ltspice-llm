@@ -86,6 +86,28 @@ def test_ltspice_guard_reads_commands_like_the_shell_does(shell, command, runs_l
     assert ltspice_guard.runs_ltspice_tests(command, shell) is runs_ltspice_tests
 
 
+def test_mcp_server_ltspice_is_not_a_batch_run(monkeypatch):
+    """LTspice 26.2.1'in MCP köprüsü (ltspice-mcp-bridge.exe) ilk araç çağrısında penceresiz bir
+    ``LTspice.exe -mcpserver`` açar ve köprü kapanana kadar tutar (ölçüm 2026-12-08: Win32_Process CommandLine;
+    köprünün --help metni de "hidden LTspice -mcpserver instance" der). Simülasyon koşmayan bu sunucu batch sayılırsa
+    MCP'li her oturumda LTspice'lı pytest engellenir ve Stop kapısı testleri atlar."""
+    import ltspice_procs
+
+    # Ölçüt sürecin kendi komut satırıdır, ebeveyni değil: MCP adlı bir sürecin başlattığı -b koşumu batch'tir,
+    # köprü dışında bir ebeveynin -mcpserver süreci batch değildir. Yolunda "-mcpserver" geçen -b koşumu batch'tir.
+    cmd = {1: '"C:/LTspice.exe"', 2: '"C:/LTspice.exe" -b x.net', 3: '"C:/LTspice.exe" -mcpserver',
+           4: '"C:/LTspice.exe" -b C:/x-mcpserver/y.net', 5: '"C:/LTspice.exe" -mcpserver',
+           10: "python -m pytest tests", 20: "ltspice-mcp-bridge.exe", 21: "python -m x_mcp_server",
+           22: "cmd.exe"}
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ltspice_procs, "_ltspice_pids", lambda: {1: 10, 2: 10, 3: 20, 4: 21, 5: 22})
+    monkeypatch.setattr(ltspice_procs, "_pids_with_visible_window", lambda pids: {1})
+    monkeypatch.setattr(ltspice_procs, "process_cmdline", lambda pid: cmd.get(pid, ""))
+    batch = ltspice_procs.batch_processes()
+    assert [p.pid for p in batch] == [2, 4]
+    assert ltspice_procs.owned_by_pytest(batch[0]) and not ltspice_procs.owned_by_pytest(batch[1])
+
+
 @pytest.mark.parametrize("command,batch,expected", [
     ("python -m pytest tests -q", "", None),                                  # batch LTspice yok
     ("python -m pytest tests -q", "other", "deny"),                           # bütçe paylaşılmaz -> livelock
@@ -114,7 +136,9 @@ def test_ltspice_guard_decision(monkeypatch, capsys, command, batch, expected):
 @pytest.mark.parametrize("data,problem", [
     ("Version 4\r\nSYMATTR Value 1µ\r\n".encode("cp1252"), None),
     ("Version 4\r\nSYMATTR Value 1µ\r\n".encode("utf-16-le"), None),
-    (b"\xff\xfe" + "Version 4\r\nSYMATTR Value 1µ\r\n".encode("utf-16-le"), None),
+    # BOM'lu UTF-16LE: run_netlist BOM'u atıp okur ama LTspice'ın kendi netlisteri (-netlist)
+    # 'Unknown schematic syntax' der (examples/12, LTspice 26.2.1). LTspice ve encode_asc_text BOM'suz yazar.
+    (b"\xff\xfe" + "Version 4\r\nSYMATTR Value 1µ\r\n".encode("utf-16-le"), "UTF-16 BOM"),
     ("Version 4\r\nSYMATTR Value 1µ\r\n".encode("utf-8"), "UTF-8 ile yazılmış µ"),
     (b"\xef\xbb\xbfVersion 4\r\n", "UTF-8 BOM"),
     ("Version 4\r\nSYMATTR Value 1\ufffd\r\n".encode("utf-8"), "U+FFFD"),
@@ -123,8 +147,18 @@ def test_ltspice_guard_decision(monkeypatch, capsys, command, batch, expected):
     # encode_asc_text UTF-16'y\u0131 BOM'suz yazar (LTspice'\u0131n kendi bi\u00e7imi); bozulma orada da yakalanmal\u0131
     ("Version 4\r\nSYMATTR Value 1\ufffd\r\n".encode("utf-16-le"), "U+FFFD"),
     ("Version 4\r\nSYMATTR Value 1\u00c2\u00b5\r\n".encode("utf-16-le"), "\u00c2\u00b5"),
+    # Yunanca μ (U+03BC): ADI TROUBLESHOOTING-GUIDE "Mis-Encoded Micro Sign" (2026-11-28) UTF-8 şemada 'Î¼' okunur der.
+    # examples/12 (LTspice 26.2.1): UTF-8'de (CE BC) C = 1 F, encode_asc_text'in yazdığı UTF-16LE'de 1 µF.
+    ("Version 4\r\nSYMATTR Value 1\u03bc\r\n".encode("utf-8"), "Yunanca \u03bc"),
+    ("Version 4\r\nSYMATTR Value 1\u03bc\r\n".encode("utf-16-le"), None),
+    ("Version 4\r\nSYMATTR Value 1\u00ce\u00bc\r\n".encode("utf-16-le"), "\u00ce\u00bc"),
+    # ¼ (U+00BC) cp1252'de tek BC baytıdır, UTF-16LE'de BC 00; Yunanca μ'nün UTF-8 kodu CE BC (Unicode U+03BC).
+    # Metinde μ ya da bozulmuş µ yok: bildirilecek bir şey yok.
+    ("Version 4\r\nTEXT 0 0 Left 2 ;R1 ¼W\r\n".encode("cp1252"), None),
+    ("Version 4\r\nTEXT 0 0 Left 2 ;R1 ¼W\r\n".encode("utf-16-le"), None),
 ], ids=["cp1252", "utf16-bomsuz", "utf16-bomlu", "utf8-mu", "utf8-bom", "edit-araci-fffd", "utf16-mojibake",
-        "utf16-fffd", "utf16-bomsuz-fffd", "utf16-bomsuz-mojibake"])
+        "utf16-fffd", "utf16-bomsuz-fffd", "utf16-bomsuz-mojibake", "utf8-yunanca-mu", "utf16-yunanca-mu",
+        "utf16-yunanca-mojibake", "cp1252-ceyrek", "utf16-ceyrek"])
 def test_asc_problem(tmp_path, data, problem):
     path = tmp_path / "x.asc"
     path.write_bytes(data)
@@ -640,6 +674,29 @@ def test_stop_gate_blocks_claude_once_and_never_while_the_stop_hook_is_active(tm
     source.write_text("x = 22\n", encoding="utf-8")  # yeni dosya durumu: kapı yeniden koşar, yine kırık
     second = stop(True)
     assert "decision" not in second and second["systemMessage"].count("Kalite kapısı kırık") == 1
+
+
+def test_stop_gate_blocks_on_utf8_greek_mu_asc_but_not_on_the_utf16_one(tmp_path, monkeypatch, capsys):
+    """Stop hook'u her tur sonunda .asc bütünlüğünü denetler (CLAUDE.md "Hook'lar"). UTF-8 Yunanca μ: ADI
+    TROUBLESHOOTING-GUIDE "Mis-Encoded Micro Sign" (2026-11-28) 'Î¼' okunur der, examples/12 (LTspice 26.2.1) C = 1 F
+    ölçer. encode_asc_text'in yazdığı BOM'suz UTF-16LE μ'yü aynı örnek 1 µF ölçer: o dosya bildirilmez."""
+    monkeypatch.setattr(stop_gate, "ROOT", tmp_path)
+    monkeypatch.setattr(stop_gate, "STATE_DIR", tmp_path / ".state")
+    monkeypatch.setattr(stop_gate, "STATE", tmp_path / ".state" / "stop_gate.json")
+    monkeypatch.setattr(stop_gate, "batch_processes", lambda: [])
+    monkeypatch.setattr(stop_gate, "run_gate", lambda: subprocess.CompletedProcess(
+        ["check.py"], 0, stdout="[PASS] tests\n", stderr=""))
+    text = "Version 4\r\nSYMATTR InstName C1\r\nSYMATTR Value 1μ\r\n"
+    (tmp_path / "bozuk.asc").write_bytes(text.encode("utf-8"))
+    (tmp_path / "temiz.asc").write_bytes(text.encode("utf-16-le"))
+    event = {**CLAUDE_EVENT, "hook_event_name": "Stop", "stop_hook_active": False}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+    assert stop_gate.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["decision"] == "block"
+    assert out["reason"].count("`bozuk.asc`: UTF-8 ile yazılmış Yunanca μ") == 1
+    assert out["reason"].count("temiz.asc") == 0
+    assert out["systemMessage"].count("Stop kapısı 1 sorun buldu") == 1
 
 
 def test_session_start_tells_claude_and_the_user_different_things(tmp_path, monkeypatch, capsys):

@@ -36,6 +36,8 @@ from .netlist import (
     insert_before_end,
     ltspice_visible,
     measured_signals,
+    mis_encoded_micro_warnings,
+    number_tail_warnings,
     single_connection_nodes,
     validated_save_signal,
 )
@@ -687,6 +689,9 @@ class SimulationResult:
     db_path: Optional[Path] = None
     #: ``.four`` sonuçları: sinyal, temel frekans, THD (%), harmonikler (bkz. `parser.parse_fourier_blocks`)
     fourier: List[Dict[str, Any]] = field(default_factory=list)
+    #: ``.fra`` sonuçları, FRA cihazı (ve adım) başına: kazanç geçişi, faz ve kazanç payı, sorunlar; Bode verisinin
+    #: dosyası ``bode_raw`` (bkz. `parser.parse_fra_results`, `stability.fra_margins`)
+    fra: List[Dict[str, Any]] = field(default_factory=list)
     #: ``convreport``/``.options debugtran`` zorluk puanları ve yakınsama hatası zamanı
     convergence: Dict[str, Any] = field(default_factory=dict)
 
@@ -720,6 +725,8 @@ class SimulationResult:
             data["diagnostics"] = self.diagnostics
         if self.fourier:
             data["fourier"] = self.fourier
+        if self.fra:
+            data["fra"] = self.fra
         if self.convergence:
             # Büyük devrelerde puan tablosu yüzlerce satır olabilir: LLM'e en zor 5 cihaz/düğüm gider
             data["convergence"] = {
@@ -753,6 +760,8 @@ def _supersede_previous_result(raw_path: Path) -> None:
     previous.superseded = True
     previous.raw_path = None
     previous.log_path = None
+    for entry in previous.fra:
+        entry["bode_raw"] = None
     previous.warnings.append(
         f"Bu sonucun dosyaları ({raw_path.stem}.raw/.log) aynı circuit_name ile yapılan sonraki bir koşumla "
         "üzerine yazıldı; dalga formu artık bu sonuca ait değil. Farklı devreler için ayrı circuit_name kullanın."
@@ -1172,6 +1181,7 @@ class LTSpiceAdapter:
                 step_parameters=log_res.step_parameters,
                 fourier=log_res.fourier,
                 convergence=log_res.convergence,
+                fra=self._fra_entries(target_netlist, log_res.fra, errors, warnings),
             )
         elif not errors:
             errors.append("Simülasyon log dosyası üretilemedi.")
@@ -1191,7 +1201,7 @@ class LTSpiceAdapter:
             except Exception as e:
                 warnings.append(f"Raw veri özeti çıkarılamadı: {str(e)}")
 
-        # Eğer simülasyon bir analiz türü içeriyorsa (.tran/.ac/.dc/.op/.four/.tf/.noise) ama .raw oluşmadıysa hata sayılır
+        # Eğer simülasyon bir analiz türü içeriyorsa (.tran/.ac/.dc/.op/.four/.tf/.noise/.fra) ama .raw oluşmadıysa hata sayılır
         has_analysis = bool(ANALYSIS_DIRECTIVE_RE.search(target_text))
         if has_analysis and not raw_path.exists() and len(errors) == 0:
             errors.append("Simülasyon dalga formu (.raw) üretilemedi. Devre sözdizimi veya bağlantılarını kontrol edin.")
@@ -1221,10 +1231,29 @@ class LTSpiceAdapter:
         )
 
     @staticmethod
+    def _fra_entries(
+        target_netlist: Path, entries: List[Dict[str, Any]], errors: List[str], warnings: List[str]
+    ) -> List[Dict[str, Any]]:
+        """
+        FRA sonuçlarına Bode verisinin dosyasını (``<devre>.fra_<cihaz>.raw``, ADI CIRCUIT-ELEMENTS-REFERENCE "Results")
+        ekler. Cihazın hatalarda ya da uyarılarda olmayan sorunu ("could not be measured", "nothing was analysed";
+        LogParser bunları saymaz) uyarılara eklenir: o cihazın sonucu yoktur. ``Error:``/``Warning:`` satırları ve
+        derleyici biçimli hata ("<netlist>(4): FRA Instance @1 has a grounded terminal ...") orada zaten vardır.
+        """
+        for entry in entries:
+            bode = target_netlist.with_name(f"{target_netlist.stem}.fra_{entry['instance'].lstrip('@')}.raw")
+            entry["bode_raw"] = str(bode) if bode.exists() else None
+            for problem in entry["problems"]:
+                if problem not in warnings and not any(problem in e for e in errors):
+                    warnings.append(problem)
+        return entries
+
+    @staticmethod
     def _netlist_warnings(
         target_netlist: Path, target_text: str, param_app: Optional[ParameterApplication]
     ) -> List[str]:
-        """LTspice'ın bildirmediği netlist sorunları: tek pine bağlı düğüm ve hiçbir yere uymayan parametre adı."""
+        """LTspice'ın bildirmediği netlist sorunları: tek pine bağlı düğüm, anlamı değişen sayı kuyruğu (``1M`` mili,
+        ``4Farads`` femto, ``Âµ``), UTF-8 kaydedilmiş şemadaki ``Âµ`` ve hiçbir yere uymayan parametre adı."""
         warnings: List[str] = []
         if target_netlist.suffix.lower() == ".net":  # şemada inspect_schematic bakar (NC_xx, açık uçlu ağ)
             dangling = single_connection_nodes(target_text)
@@ -1235,6 +1264,9 @@ class LTSpiceAdapter:
                     + ". LTspice bunu bildirmez; düğüm adında yazım hatası (out/vout) ya da bağlanmamış pin olabilir. "
                     "Bilerek boş bırakılan pin ya da yüksüz ölçüm çıkışıysa yok sayın."
                 )
+            warnings.extend(number_tail_warnings(target_text))
+        elif target_netlist.suffix.lower() == ".asc":  # cp1252 çözülmüş: LTspice'ın gördüğü 'Âµ'
+            warnings.extend(mis_encoded_micro_warnings(target_text))
         for key in param_app.unresolved if param_app else ():
             warnings.append(
                 f"'{key}' adlı .param/eleman netlistte bulunamadı ve '{{{key}}}' olarak da kullanılmıyor; "
@@ -1362,6 +1394,7 @@ class LTSpiceAdapter:
 
     #: `run_batch` için varsayılan eşzamanlı örnek sayısı. i7-1255U (2 P + 8 E çekirdek) üzerinde
     #: ölçülen verim 4 örnekte 2,39x, 6'da 2,38x, 12'de 1,93x; daha fazlası verimi artırmıyor.
+    #: Ryzen 5 5600X'te (6/12, hibrit değil) tersi: 4'te 3,06x, 12'de 6,19x (examples/10 --scaling).
     DEFAULT_BATCH_WORKERS = 4
 
     def default_workers(self) -> int:
@@ -1403,9 +1436,11 @@ class LTSpiceAdapter:
         (``cpu_guard``) açıksa işçiler aynı makine geneli bütçeyi paylaşır: aynı anda başka süreçler de
         LTspice çalıştırıyorsa işçiler daha az iş parçacığıyla çalışır ya da sırasını bekler.
 
-        **Beklenen hızlanma donanımla sınırlıdır.** Aynı makinede 12 işlik yük: 4 örnekte 2,39x,
+        **Beklenen hızlanma donanımla sınırlıdır.** i7-1255U'da (hibrit) 12 işlik yük: 4 örnekte 2,39x,
         6'da 2,38x, 12'de 1,93x. Hibrit işlemcide E-çekirdek P-çekirdekten 1,95x yavaştır ve tüm
         çekirdekler ortak bir güç bütçesini paylaşır; kusursuz çekirdek sabitlemeyle bile tavan ~3,3x.
+        Ryzen 5 5600X'te (hibrit değil) aynı yük 4 örnekte 3,06x, 12'de 6,19x: çok sayıda devrede
+        ``max_workers``'ı ``examples/10_performance_fast_paths.py --scaling`` ile ölçüp seçin.
 
         Tek bir devrenin **parametre taraması** için bunu değil `run_sweep`'i kullanın: LTspice'ın
         kendi ``.step``'i tek süreçte çalışır.

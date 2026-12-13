@@ -35,8 +35,11 @@ yazılır; bu dosyada yalnızca Claude Code'a özgü olanlar durur.
   olmayan bir dosyayı göstermeli (`LTSPICE_EXE=C:/yok/x.exe`, `export` ya da `$env:`). Tam paket LTspice ile, örnekler
   dahil ~8 dk (i7-7500U; örnekler ~6 dk, `-m "not examples"` atlar);
   LTspice'sız alt küme `LTSPICE_EXE=C:/yok/x.exe python -m pytest tests -q` ~10 sn (LTspice testleri atlanır).
+- LTspice 26.2'nin kendi MCP köprüsü (`ltspice` sunucusu, 19 araç) depoya bağlanmaz; geliştirme makinesinde git dışı
+  bir `.mcp.json` ile bağlanabilir. Köprünün açtığı penceresiz `LTspice.exe -mcpserver` hook'larda batch sayılmaz
+  (`docs/LESSONS_LEARNED_LTSPICE_REFERENCE.md` §2.26).
 - Hook'lar `.claude/hooks/`'ta (Claude Code için `.claude/settings.json`, Antigravity için `.agents/hooks.json`
-  üzerinden bağlanır). Stop hook'u her tur sonunda `.asc` bütünlüğünü (U+FFFD, UTF-8 `µ`, BOM) denetler,
+  üzerinden bağlanır). Stop hook'u her tur sonunda `.asc` bütünlüğünü (U+FFFD, UTF-8 `µ` ve Yunanca `μ`, BOM) denetler,
   Python dosyaları değiştiyse `python scripts/check.py --steps lint,tests` koşar ve kırıksa turu bir kez geri
   çevirir. `guard_tests.py` (PreToolUse, Edit/Write) `.asc` yazımını engeller ve test silen, skip/xfail ekleyen
   ya da assert azaltan düzenlemede, `tests/usecases/*.json`'da da senaryo/eylem silen ya da denetimi gevşeten

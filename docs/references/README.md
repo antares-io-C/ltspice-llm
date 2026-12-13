@@ -3,6 +3,7 @@
 Bu dosya `fetch_references.py` tarafından `manifest.json`'dan üretilir; elle düzenleme, manifest'i düzenleyip betiği çalıştır.
 
 ```
+pip install -e ".[refs]"
 python docs/references/fetch_references.py
 ```
 

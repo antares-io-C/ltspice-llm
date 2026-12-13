@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Python adapter connecting LLMs with LTspice simulator for autonomous circuit design and analysis"
 authors = [{ name = "ltspice-llm contributors" }]
 readme = "README.md"
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
@@ -30,11 +30,24 @@ media = [
     "python-pptx>=1.0",
     "Pillow>=9.1",
 ]
+# docs/references/fetch_references.py: indirilen PDF'leri aranabilir metne çevirir. Modül adı `pymupdf` 1.24.3'te geldi
+# (PyMuPDF changelog, "Changes in version 1.24.3": "The Python module is now called `pymupdf`.").
+refs = [
+    "pymupdf>=1.24.3",
+]
 dev = [
     # CI ve kalite kapısı skill betiklerini de sınar (tests/test_skills.py)
     "ltspice-llm[media]",
+    # tests/test_provider_schemas.py: araç şemaları resmî SDK'ların tür tanımlarıyla, çevrimdışı (sınanan sürümler)
+    "anthropic>=2.19",
+    "openai>=3.66",
+    "google-genai>=3.9",
+    "jsonschema>=4.26",
     "pytest>=8.0.0",
     "pytest-cov>=4.0.0",
+    # scripts/flows.py doğrudan içe aktarır. Alt sınır pytest-cov 4.0.0'ın kendi sınırı (v4.0.0 setup.py
+    # install_requires: 'coverage[toml]>=5.2.1'); flows.py'nin kullandığı API'lerin ilk sürümü ayrıca doğrulanmadı.
+    "coverage>=5.2.1",
     "pytest-timeout>=2.4",
     "hypothesis>=6.150",
     "pyyaml>=6.0",  # SKILL.md önbilgisi YAML olmalı (tests/test_skills.py)

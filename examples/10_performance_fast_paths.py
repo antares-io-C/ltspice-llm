@@ -127,5 +127,52 @@ def main():
         adapter.remove_circuit(name)
 
 
+SCALING_LOADS = ["1", "1.5", "2", "2.5", "3", "4", "5", "6", "8", "10", "12", "15"]
+
+
+def scaling(repeats=3):
+    """
+    ``--scaling``: 12 bağımsız devrelik yükte ``run_batch``'in eşzamanlı örnek sayısına göre hızlanması
+    (``LTSpiceAdapter.DEFAULT_BATCH_WORKERS``'ın ve kılavuzdaki "12 işlik yük" tablosunun kaynağı). Taban
+    ``max_workers=1`` (sıralı); her yapılandırma ``repeats`` kez koşulur, en iyi ve en kötü tekrar raporlanır.
+    """
+    import os
+    from ltspice_llm.cpu_guard import available_cpus
+
+    adapter = LTSpiceAdapter()
+    cpus = available_cpus()
+    print(f"Makine: os.cpu_count()={os.cpu_count()}, kullanılabilir={cpus}; yük {len(SCALING_LOADS)} devre, "
+          f"{repeats} tekrar")
+    configs = [w for w in (1, 2, 4, 6, 12) if w <= cpus]
+    rows = []
+    for w in configs:
+        times, ok, ripples = [], True, None
+        for r in range(repeats):
+            names = [f"scale_w{w}_r{r}_{i}" for i in range(len(SCALING_LOADS))]
+            jobs = [dict(netlist_content_or_path=BUCK.replace("R1 vout 0 2.5", f"R1 vout 0 {load}"),
+                         circuit_name=name, treat_as_text=True, summarize_raw=False, save_signals=["V(vout)"])
+                    for name, load in zip(names, SCALING_LOADS)]
+            t0 = time.perf_counter()
+            results = adapter.run_batch(jobs, max_workers=w)
+            times.append(time.perf_counter() - t0)
+            ok = ok and all(res.success for res in results)
+            got = [res.measurements.get("vout_pp") for res in results]
+            ripples = got if ripples is None else ripples
+            ok = ok and got == ripples
+            for name in names:
+                adapter.remove_circuit(name)
+        rows.append((w, adapter.threads_per_worker(w), min(times), max(times), ok))
+        print(f"  {w:>2} örnek × {adapter.threads_per_worker(w):>2} thread: en iyi {min(times):6.2f} sn, "
+              f"en kötü {max(times):6.2f} sn, hepsi başarılı ve aynı sonuç: {ok}", flush=True)
+    base_best = rows[0][2]
+    print("\nHızlanma (sıralı en iyi / yapılandırma en kötü .. en iyi):")
+    for w, threads, best, worst, ok in rows[1:]:
+        print(f"  {w:>2} × {threads:>2}: {base_best / worst:.2f}x .. {base_best / best:.2f}x"
+              + ("" if ok else "  (BAŞARISIZ koşum var)"))
+
+
 if __name__ == "__main__":
-    main()
+    if "--scaling" in sys.argv:
+        scaling()
+    else:
+        main()

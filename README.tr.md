@@ -25,10 +25,13 @@ LLM ya da Python ──(devre)──► ltspice-llm ──► LTspice (arka plan
 ## Neler yapabilirsiniz?
 
 - **Netlisti simüle edip sayıları alın.** LTspice arayüzsüz çalışır; `.meas` sonuçları, çalışma noktası ve hatalar
-  Python sözlüğü olarak döner. [examples/01_basic_simulation.py](examples/01_basic_simulation.py)
+  Python sözlüğü olarak döner. LTspice'ın hata vermeden yazıldığından farklı okuduğu değerler için uyarı da gelir:
+  dirençte `1M` (mega değil mili), `4Farads` (femto), UTF-8 yüzünden bozulmuş µ (`Âµ`, şemada da) ve tek pine bağlı
+  düğüm. [examples/01_basic_simulation.py](examples/01_basic_simulation.py)
 - **Dalga formu çizin.** `.tran` izlerini PNG olarak kaydedin; çizim araçları görüntüyü çok modlu modeller için Base64
   olarak da döndürebilir. [examples/02_waveform_plotting.py](examples/02_waveform_plotting.py)
-- **LTspice'ı modele araç olarak verin.** OpenAI, Anthropic, Gemini ya da genel biçimde 10 araç şeması;
+- **LTspice'ı modele araç olarak verin.** OpenAI, Anthropic, Gemini ya da genel biçimde 10 araç şeması (resmî SDK'ların
+  tür tanımlarıyla çevrimdışı sınanır);
   `handle_tool_call` modelin araç çağrılarını çalıştırır. [examples/03_llm_function_calling_demo.py](examples/03_llm_function_calling_demo.py)
 - **Araç döngüsünü yazmadan çalıştırın.** `AutonomousCircuitAgent` model fonksiyonunuzu çağırır, istediği araçları
   çalıştırır ve model araç çağırmayı bırakınca durur. Örnekte model bir betikle taklit edilir, API anahtarı gerekmez.
@@ -64,6 +67,13 @@ LLM ya da Python ──(devre)──► ltspice-llm ──► LTspice (arka plan
   ne kadar düşürdüğünü ve yalıtım direncinin onu nasıl geri kazandırdığını ölçer.
   [examples/22_loop_stability_capacitive_load.py](examples/22_loop_stability_capacitive_load.py),
   [docs/KILAVUZ.md](docs/KILAVUZ.md)
+- **LTspice 26.2'nin otomatik FRA'sını (`.fra`) okuyun, anahtarlamalı dönüştürücülerde de.** Her FRA cihazının kazanç
+  geçişi, faz payı ve kazanç payı sonucun `fra` alanında gelir; ölçülmeyen payın nedeni ve cihazın hataları da
+  (LTspice'ın çıkış kodu 0 verdiği cihazsız koşum başarısız sayılır). `fra_margins` payları Bode dosyasından tam
+  çözünürlükle yeniden hesaplar, `analyze_loop_stability` düğüm vermeden okur. LTspice 26.2.1 loglarıyla sınandı: üç
+  kutuplu döngü kapalı biçimle, ADI'nin LTC3306A örneği LTspice'ın kendi değerleriyle örtüşür.
+  Örnek, anahtarlamalı dönüştürücünün sonraki koşumlarını `loadstate`'in ne kadar kısalttığını da ölçer.
+  [examples/24_fra_loop_gain.py](examples/24_fra_loop_gain.py), [tests/test_fra.py](tests/test_fra.py)
 - **Sonuçları spec'lerle doğrulayın.** Sınırları yazın, kararı kod versin: `verify_specs` simüle edilmiş bir
   devrenin `.meas` sonuçlarını `min`/`max` sınırlarıyla karşılaştırır ve her ölçüm için en yakın sınıra payıyla
   birlikte PASS, FAIL ya da UNVERIFIED döner. Steplenmiş koşumda her adım sınanır; LTspice'ın hesaplayamadığı
@@ -71,6 +81,10 @@ LLM ya da Python ──(devre)──► ltspice-llm ──► LTspice (arka plan
   `numerical_check` devreyi daha sıkı çözücü ayarlarıyla yeniden koşup farkı koruma bandına ekler. Steplenmiş köşe
   koşumunda en kötü adımın `.step` değerleri döner; `model_specs` önce modeli datasheet'ine karşı sınar, model
   geçmezse tasarımın PASS'ı UNVERIFIED olur. [docs/KILAVUZ.md](docs/KILAVUZ.md)
+- **Tezgâh ölçümünü simülasyonla karşılaştırın.** `compare_bench` donanımdaki okumaları (CSV ya da JSONL) okur, her
+  birini aynı adlı `.meas` sonucunun yanına koyar ve belirtilen belirsizlikler içinde uyuşup uyuşmadıklarına karar
+  verir; belirsizliği olmayan okumaya karar verilmez. `bench_study` rapora "Donanımda ölçülenler" bölümünü ekler.
+  [docs/KILAVUZ.md](docs/KILAVUZ.md#tezgâh-ölçümünü-simülasyonla-karşılaştırma)
 - **İz uzunluklarını KiCad kartından okuyun.** `read_kicad_board` bir `.kicad_pcb` dosyasını KiCad olmadan okur, iki
   pad arasındaki en kısa iz yolunu bulur ve netlist için R/L/C modeline çevirir; dielektrik ve bakır kalınlığı kartın
   katman yapısından alınır. `read_board_trace` aracı aynı işi modele yaptırır. Okuyucu kart dosyasını yalnızca okur
@@ -259,7 +273,7 @@ python scripts/check.py --full   # testler ve örnekler gerçek LTspice ile
 
 ## Sınırlamalar
 
-- Simülasyonlar yalnızca Windows'ta LTspice 26.1.1 ile koşuldu. Kod macOS'ta da LTspice'ı arar ve Linux'ta
+- Simülasyonlar yalnızca Windows'ta, LTspice 26.1.1 ve 26.2.1 ile koşuldu. Kod macOS'ta da LTspice'ı arar ve Linux'ta
   `LTSPICE_EXE` ile bir Wine sarmalayıcısını kabul eder, ama ikisi de denenmedi. CI yalnızca LTspice gerektirmeyen
   testleri koşar (Ubuntu ve Windows; Python 3.10, 3.12 ve 3.14).
 - Araç katmanı (`handle_tool_call`, `AutonomousCircuitAgent`) dil modelinin netlistinde dosya yazan direktifleri
@@ -281,7 +295,9 @@ python scripts/check.py --full   # testler ve örnekler gerçek LTspice ile
 
 ## Lisans
 
-GPL-3.0-or-later; metni [LICENSE](LICENSE) dosyasında. Telif hakkı © 2026 ltspice-llm contributors.
+1.9.0'dan beri AGPL-3.0-or-later; metni [LICENSE](LICENSE) dosyasında. 1.8.0'a kadarki sürümler GPL-3.0-or-later ile
+yayımlandı ve öyle kalır. Değiştirilmiş bir sürümü ağ üzerinden hizmet olarak sunan, AGPL gereği kaynak kodunu o
+hizmetin kullanıcılarına sunmak zorundadır. Telif hakkı © 2026 ltspice-llm contributors.
 
 LTspice, Analog Devices, Inc.'in tescilli markasıdır. Bu proje Analog Devices ile bağlantılı değildir ve onun
 tarafından desteklenmez. LTspice'ı ayrıca kurmanız gerekir; bu depo LTspice'ı dağıtmaz.

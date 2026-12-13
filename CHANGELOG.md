@@ -1,5 +1,80 @@
 # Değişiklik Günlüğü
 
+## 1.9.0 — 2026-12-13
+
+Lisans (1.9.0'dan itibaren): GPL-3.0-or-later yerine AGPL-3.0-or-later. AGPL, GPL'ye tek bir madde ekler (§13):
+değiştirilmiş bir sürümü ağ üzerinden kullananlara kaynak kodu sunulmalı. 1.8.0'a kadarki sürümler GPL-3.0-or-later
+olarak kalır.
+
+Düzeltildi (2026-12-08):
+
+- Bildirilmemiş bağımlılıklar: `docs/references/fetch_references.py` `pymupdf`'yi, `scripts/flows.py` `coverage`'ı içe
+  aktarıyordu ama ikisi de pyproject'te yoktu; depoyu yeni bir makinede kuran ModuleNotFoundError alıyordu. Yeni `refs`
+  eki (`pip install -e ".[refs]"`, `pymupdf>=1.24.3`); `coverage` artık `dev`'de. Belge betiği `pymupdf` yokken indirmeye
+  başlamadan durur ve kurulacak eki söyler: eskiden PDF'yi indirip metne çevirirken çöküyor, inen veri yazılmıyordu.
+  Yeni test paket dışındaki bütün betiklerin (örnekler, kapı betikleri, skill'ler, hook'lar, testler, docs) importlarını
+  bildirilen bağımlılıklarla karşılaştırır; pip'ten kurulamayan tek muafiyet KiCad'in Python'unda koşan
+  `examples/kicad_oracle.py` (`pcbnew`, `wx`).
+- `.asc` bütünlüğü (kalite kapısı ve Stop hook'u) UTF-8 ile yazılmış Yunanca μ'yü (U+03BC, CE BC) yakalamıyordu. LTspice
+  onu `Î¼` okur ve değer milyon kat büyük çıkar (ADI TROUBLESHOOTING-GUIDE "Mis-Encoded Micro Sign", 2026-11-28).
+  Örnek 12 bunu LTspice 26.2.1'de ölçer: UTF-8'de τ ölçülemez (C = 1 F), `encode_asc_text`'in yazdığı UTF-16LE'deki
+  `1μ` ise 1 µF okunur. Denetim artık CE BC'yi ve UTF-16 dosyadaki `Î¼`'yü de bildirir.
+
+Düzeltildi (2026-12-09):
+
+- `.asc` bütünlüğü BOM'lu UTF-16 şemayı temiz sayıyordu. LTspice 26.2.1'in netlisteri onu "Unknown schematic syntax"
+  diye reddeder (örnek 12 yeni kontrolü); `run_netlist` BOM'u atıp okuduğu için sorun görünmüyordu. Artık bildirilir.
+- LTspice'ın MCP köprüsü (`ltspice-mcp-bridge.exe`) ilk araç çağrısında penceresiz bir `LTspice.exe -mcpserver` açar ve
+  oturum boyunca tutar. Hook'lar onu batch koşum sayıyor, MCP'li oturumda LTspice'lı pytest'i engelliyor ve Stop
+  kapısının testlerini atlatıyordu. `-mcpserver` süreci artık batch sayılmaz (gerçek köprüyle doğrulandı).
+- Örnek 20 KiCad'in Python'unu yalnız `Program Files` altında arıyordu; winget KiCad 10'u kullanıcı başına
+  (`%LOCALAPPDATA%\Programs\KiCad`) kurar ve KiCad tanık testi kurulumdan sonra da atlanıyordu. İki konum da aranır.
+
+Yeni (2026-12-09):
+
+- `python examples/10_performance_fast_paths.py --scaling`: 12 bağımsız devrede `run_batch` hızlanmasını eşzamanlı
+  örnek sayısına göre ölçer. Ryzen 5 5600X'te 4 örnek 3,06x, 12 örnek 6,19x (hibrit i7-1255U'da en iyisi 4 örnekti);
+  belgelerdeki paralellik sayılarının kaynağı.
+- Belgeler ve depo açıklaması LTspice 26.2.1'i de gösterir (tam paket ve örnek 12 bu sürümde geçti).
+- LTspice 26.2'nin otomatik FRA'sı (`.fra`): `SimulationResult.fra` her FRA cihazının kazanç geçişini, faz ve kazanç
+  payını, ölçülmeyen payın nedenini, cihazın hatalarını ve Bode dosyasını (`bode_raw`) verir (`parse_fra_results`;
+  Bode satırı, `nobode` tarama satırı ve steplenmiş koşumun PhaseMargin/GainMargin tablosu). `fra_margins` payları
+  Bode dosyasından hesaplar (LTspice'ın `gain_1` izi -T'dir); `analyze_loop_stability` `.fra` koşumunda düğüm
+  istemez. Sonucu olmayan cihaz uyarıya girer. Kayıtlar `examples/14 fra` (LTspice 26.2.1, ADI'nin LTC3306A örneği
+  dahil); üç kutuplu döngüde LTspice'ın payları elle hesapla 4 basamakta örtüşür.
+
+- `compare_bench` / `bench_study` (`ltspice_llm.bench`): tezgâh (donanım) okumalarını aynı adlı `.meas` sonucuyla ve
+  spec'lerle karşılaştırır, rapora "Donanımda ölçülenler" bölümünü ekler. Kurallar `check_specs`'inkiler:
+  belirsizlikler doğrusal toplanır, belirsizliksiz okumaya karar verilmez. CSV (`;` ve ondalık virgül dahil) ve
+  JSONL okunur; tezgâh değerinde SPICE çarpanı okunmaz.
+- `examples/24_fra_loop_gain.py`: aynı döngüde `.fra`, `.ac` Middlebrook ve elle hesap; ADI'nin LTC3306A örneğinde
+  `.fra savestate` / `loadstate` (sonraki koşumun süresi ve payı). GUIDE/KILAVUZ'da "Otomatik FRA" bölümü.
+- AC özeti fazı da verir: `phase_min_deg`, `phase_max_deg` ve genlik önizlemesiyle aynı noktalarda
+  `sampled_phase_preview_deg`, LTspice'ın gösterdiği gibi (-180°, 180°]. Eskiden yalnız genlik vardı.
+- `number_tail_warnings` ve `run_netlist` uyarısı: değeri yazıldığından farklı okunan direnç `1M` (mili),
+  kondansatör `4Farads`/`1F` (femto) ve bozuk kodlanmış `Âµ`/`Î¼` (bobinde de; ADI "Engineering Multipliers",
+  "Mis-Encoded Micro Sign"). Gömülü ondalık uyarıdaki değere LTspice'ın okuduğu gibi yansır: örnek 12 ölçümünde
+  `4M7` = 4.7m, ama `1.5M7` = 2.2m (rakamlar sayıya eklenir) ve `.1M5` = 0.1m. LTspice bunlarda hata vermez.
+  UTF-8 kaydedilmiş bir `.asc` koşulunca da uyarı gelir (LTspice şemayı cp1252 okur, `4.7µ` 4.7 olur). Örnek 12
+  `.options reject_number_tails`'i ölçer: `100pF`, `5V` ve `1Âµ` hata, `1µ` ve `100p` geçer.
+- Araç şemaları resmî SDK'ların tür tanımlarıyla çevrimdışı sınanır (`anthropic`, `openai`, `google-genai`,
+  `jsonschema`; `dev` ekinde).
+- `.github/workflows/release.yml`: `v*` etiketinde paketi kurar, `twine check --strict` ile denetler, wheel'i temiz
+  ortamda içe aktarır ve artefakt olarak saklar; PyPI'a yayımlamaz. Issue ve PR şablonları.
+- GUIDE/KILAVUZ CI'ın neden LTspice koşmadığını LTspice lisansından (§1, §4, §5) açıklar.
+
+Düzeltildi (2026-12-09, `.fra`):
+
+- FRA cihazı olmayan `.fra` netlisti başarılı görünüyordu: LTspice analiz yapmaz, çıkış kodu 0 döner ve logdaki
+  ".FRA requires at least one enabled fra device." satırında `Error:` öneki yoktur. Artık hata.
+- `.fra` analiz komutu sayılmıyordu: `.raw` üretilmeyen `.fra` koşumu hatasız kalabilirdi. LTspice `.fra`'yı başka
+  bir analizle birlikte "More than one analysis specified." diye reddeder; sistem istemi de bunu söyler.
+- MHz'teki geçiş okunmuyordu: LTspice birimi kısaltmadan yazar ("F(0dB) = 1.233 Megahertz"), pay `None` kalıyordu.
+  Ayrıştırıcı artık yalnız LTspice'ın yazdığı birimleri (Hz, kHz, Megahertz) okur; başkası `problems`'a düşer.
+- MCP hook düzeltmesi yolunda "-mcpserver" geçen bir `-b` koşumunu da batch dışı sayıyordu; artık argüman eşleşir.
+- Derleyici biçimli FRA hatası ("<netlist>(4): FRA Instance @1 has a grounded terminal ...") hem hatalara hem
+  uyarılara giriyordu; artık yalnız hata.
+
 ## 1.8.0 — 2026-11-20
 
 Yeni (2026-11-19):

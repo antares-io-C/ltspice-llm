@@ -212,6 +212,15 @@ yerini LTspice gibi denetle (ilk `.end`'e kadar, bayt okuyarak) ve logdaki `Maxi
   ANSI kod sayfası cp1254: Türkçe harfler boruya basılabiliyor, Ω, → ve ✓ basılamıyor. 2026-10-10 ölçümü
   (`examples/10`): `run_sweep` 2.34x, `run_batch` 1.94x (4 örnek, örnek başına 1 iş parçacığı).
   → Bu belgedeki süre ve paralellik sayıları orada geçerli değil; performans iddiasını o makinede yeniden ölç.
+- **Üçüncü makine (2026-12-08'den beri):** AMD Ryzen 5 5600X (6 çekirdek / 12 mantıksal işlemci, hibrit değil),
+  Windows 10, global Python 3.12, LTspice 26.2.1. 2026-12-09 ölçümü:
+  - `examples/10`: `.save` budaması `.raw`'ı 3,7x küçülttü, `run_sweep` 2,30x, `run_batch` 2,46x (4 örnek × 3 iş
+    parçacığı, 4 devre).
+  - `examples/10 --scaling` (12 bağımsız devre, 3 tekrar, taban sıralı en iyi 8,53 sn): 2 × 6 → 1,79-1,86x,
+    4 × 3 → 3,06-3,33x, 6 × 2 → 3,91-4,01x, 12 × 1 → 6,19-6,33x. Bütün koşumlar başarılı, sonuçlar aynı.
+  - Hibrit i7-1255U'nun tersine burada en çok örnek en hızlısı: `DEFAULT_BATCH_WORKERS = 4` bu makinede kazancın
+    yarısını bırakıyor (§4 "Hızlanmanın tavanı donanım"). Varsayılan hibrit işlemciyi korur; çok sayıda bağımsız
+    devrede `run_batch(jobs, max_workers=...)` değerini `--scaling` ile ölçerek seçin.
 - **`pip install -e` başka bir kopyayı gösterebilir.** İkinci makinede `ltspice_llm`, deponun eski kopyasına editable
   kuruluydu; geliştirilen kopya ayrı bir klasördeydi. `python examples/x.py` `sys.path`'e betiğin dizinini koyar, depo
   kökünü koymaz. Bu yüzden geliştirilen kopyada kökü eklemeyen örnekler (01–11, 13, `interactive_designer.py`) eski

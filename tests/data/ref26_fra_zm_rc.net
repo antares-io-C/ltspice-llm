@@ -1,0 +1,7 @@
+* rc output impedance
+V1 in 0 1
+R1 in y 10
+C1 y 0 1u
+@z1 y 0 zm pp=1m
+.fra
+.end

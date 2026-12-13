@@ -1,0 +1,6 @@
+* single frequency without amplitude
+E1 y 0 0 x 4
+@1 y x fstart=1k fend=1k
+R1 x 0 1k
+.fra
+.end

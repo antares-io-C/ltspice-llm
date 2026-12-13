@@ -46,7 +46,8 @@ Ayrıntı ve ölçümler: `docs/LESSONS_LEARNED_PERFORMANCE.md`. Önce onu oku.
 - Çökme ya da WER ölçerken alt süreci `CREATE_DEFAULT_ERROR_MODE` ile başlat. Claude Code hata kipi 3'ü miras
   bırakıyor; bu kipte WerFault hiç çalışmıyor ve ölçüm sorunu göstermiyor.
 - Varsayılan `.raw` biçimi ikilidir; ASCII'ye dönme (3-4x yavaş, 6x büyük).
-- Paralellik kazancı bu makinede donanımla sınırlı (i7-1255U hibrit, 15 W): en iyi ~2,4x, tavan ~3,3x.
+- Paralellik kazancı işlemciye bağlı; tahmin etme, `python examples/10_performance_fast_paths.py --scaling` ile ölç.
+  12 bağımsız devrede i7-1255U'da (hibrit, 15 W) en iyi ~2,4x (4 örnek), Ryzen 5 5600X'te ~6,2x (12 örnek).
 - Bir seçeneğin uygulandığını logdan doğrula (`Maximum thread count: N`, `method = Gear`, `syntax error` yok).
   Zaman aşımına uğrayan koşumun logunu oku: hata değil livelock olabilir.
 - `tests/conftest.py` her pytest oturumuna ayrı `cpu_guard` kilit dizini verir, yani pytest'in LTspice koşumları
@@ -89,7 +90,7 @@ Bu kurallar, ölçüldüğünde çoğu yanlış çıkan bir donanım incelemesin
 - Datasheet ve uygulama notu iddialarını kaynaktan doğrula. Örnek: u-blox NEO-M8 kılavuzu VCC hattına bobin
   ya da direnç konmamasını söylüyor; eski belgedeki ferrite bead önerisi bununla çelişiyordu.
 - App note, datasheet ve el kitaplarının yerel kopyaları `docs/references/`'ta (katalog: `README.md`; indirme:
-  `python docs/references/fetch_references.py`). Belge numarasını ezberden yazma: `docs/references/text/` altında
+  `pip install -e ".[refs]"`, sonra `python docs/references/fetch_references.py`). Belge numarasını ezberden yazma: `docs/references/text/` altında
   ara ve sayfa numarasıyla atıf yap (`=== s.N ===`). Bir ders belgesindeki beş atıftan üçü başka konudaki bir belgeyi
   gösteriyordu (2026-10-02).
 

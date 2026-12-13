@@ -42,9 +42,11 @@ devre, eksik dosya, iki analiz ve reddedilen `.step` mesajlarının hepsi `UNKNO
 | --- | --- | --- |
 | `1M` = 1 mili, `1Meg` = 1 mega (SPICE-SYNTAX) | 1 V / `1M` → **1000 A**; 1 V / `1Meg` → 1 µA | ✅ Doğru |
 | `4Farads` = 4 fF (SPICE-SYNTAX) | \|I(C)\| @1 kHz = 2,513e-11 A = 2π·f·4 fF | ✅ Doğru |
-| `.options reject_number_tails` sayı kuyruklarını hata yapar | `4Farads`, **`100pF` ve `5V` de** sözdizimi hatası | ✅ Doğru ama katı. Varsayılan yapılmadı |
+| `.options reject_number_tails` sayı kuyruklarını hata yapar; doğru kodlanmış `µ` geçer, bozuk `Âµ` hata verir (TROUBLESHOOTING "Confirm with reject_number_tails") | 26.1.1 ve 26.2.1: `4Farads`, **`100pF` ve `5V` de** sözdizimi hatası; 26.2.1: `1Âµ` hata, `1µ` ve `100p` geçer (examples/12) | ✅ Doğru ama katı. Varsayılan yapılmadı; anlamı değişen üç yazımı (`1M`, `4Farads`, `Âµ`) `number_tail_warnings` uyarır |
+| Gömülü ondalık (`6K34` = 6.34K) bütün çarpanlarda geçerli | 26.2.1: `4M7` = 4.7m; ADI'nin söylemediği durumlarda rakamlar işaretli sayıya **eklenir**: `1.5M7` = 2.2m, `-1M5` = -0.5m; sayı noktayla başlar ya da biterse yok sayılır: `.1M5` = 0.1m, `1.M5` = 1m; `4M7Ohm` "Unknown parameter" hatası (examples/12) | ✅ Belge doğru, eksik. `number_tail_warnings` uyarıdaki değeri bu ölçüme göre yazar |
 | Netlistte `µ`/`μ` kullanma | UTF-8 `µ` (U+00B5), Yunanca `μ` (U+03BC) ve cp1252 0xB5: dördü de τ = 0,99967 ms | ⚠️ Netlistte çalışıyor. Taşınabilirlik için `u` yaz |
 | `.asc` dosyaları Windows-1252 (SCHEMATIC) | ADI örneklerinin 3088/4334'ü cp1252, 21'i BOM'suz UTF-16LE, 1225'i ASCII. 3062 dosyada `SYMATTR Value …µ` var. UTF-8 `.asc` → `1Âµ` → τ FAIL | ✅ Doğru (UTF-16 da kabul ediliyor) |
+| UTF-8 şemadaki Yunanca `μ` (U+03BC) `Î¼` okunur, değer milyon kat büyük (TROUBLESHOOTING "Mis-Encoded Micro Sign", 2026-11-28) | LTspice 26.2.1: UTF-8 (CE BC) `.asc` → τ FAIL; `encode_asc_text`'in yazdığı UTF-16LE `1μ` → τ = 0,99967 ms (examples/12) | ✅ Doğru. `scripts/check.py` CE BC'yi ve UTF-16'daki `Î¼`'yü de yakalıyor |
 | `current` sembolü pinleri (0,0)/(0,80) (SCHEMATIC) | `lib/sym/current.asy`: `PIN 0 0`, `PIN 0 80` | ✅ Doğru. Bizim tablo yanlıştı |
 | Aynalama: önce px negatiflenir, sonra döndürülür | `transform_pin` M0..M270 bu kurala uyuyordu | ✅ (testle sabitlendi) |
 | Tek adımlık `.step` koşulmadan reddedilir (TROUBLESHOOTING) | `This results in only one step.` / `Only duplicate values listed.` / `Increment must not be zero.` / `Expected "(" here.` (param eksik) / `Expected number here.` (dec yanlış yerde), rc=1, `.raw` yok | ✅ Metinler birebir |
@@ -213,6 +215,41 @@ devre, eksik dosya, iki analiz ve reddedilen `.step` mesajlarının hepsi `UNKNO
       (`vout: V(out)=6.66666650772 at 1000`); adım başına ölçüm yok.
     - Adaptör dosyayı çalışma alanına kopyalayıp orada koşuyordu: tasarımcının model dosyası "File not found" verdi,
       şemanın yanındaki sembol sessizce düştü. Dosya yoluyla verilen devre artık kendi klasöründe koşuyor.
+25. **BOM'lu UTF-16 `.asc`'yi LTspice'ın netlisteri reddediyor (2026-12-08, LTspice 26.2.1, `examples/12`).** Aynı RC
+    şeması BOM'suz UTF-16LE'de netliste çevrildi (`C1 out 0 1µ`), başına `FF FE` eklenince `-netlist`
+    "Aborting: Unknown schematic syntax" verdi. `run_netlist` iki dosyada da τ = 0,99967 ms ölçtü, çünkü adaptör şemayı
+    `decode_asc_bytes` ile okuyup BOM'suz yeniden yazıyor; `schematic_to_netlist` ise baytları olduğu gibi geçiriyor ve
+    hata "sembol bulunamadı" diye yanlış yöne işaret ediyor. LTspice ve `encode_asc_text` BOM'suz yazıyor.
+    → `scripts/check.py` (kalite kapısı ve Stop hook'u) BOM'lu UTF-16 `.asc`'yi bildiriyor.
+26. **LTspice'ın MCP köprüsü penceresiz bir LTspice açıyor (2026-12-08, LTspice 26.2.1).** `ltspice-mcp-bridge.exe`
+    19 araç sunuyor. `initialize` ve `tools/list` LTspice başlatmıyor. LTspice gerektiren ilk çağrıda (ör.
+    `list_open_designs`) köprü `LTspice.exe -mcpserver` sürecini penceresiz açıyor ve köprü kapanana kadar tutuyor
+    (Win32_Process CommandLine; köprü stderr'i "launched headless LTspice pid ..."). Açık bir GUI varsa ona bağlanıyor.
+    Hook'lar penceresiz her LTspice'ı batch saydığı için bu sunucu MCP'li bir oturum boyunca LTspice'lı pytest'i
+    engelliyordu. → `.claude/hooks/ltspice_procs.py` `-mcpserver` sürecini batch saymıyor. Köprü depoya bağlanmaz;
+    isteyen yerel bir `.mcp.json` ile (`${LOCALAPPDATA}` altındaki köprü) bağlar.
+27. **Otomatik FRA (`.fra`) logu ve Bode verisi (2026-12-09, LTspice 26.2.1, `examples/14 fra`, `tests/test_fra.py`).**
+    - Anahtarlamayan üç eş kutuplu döngüde (K = 4) `FRA Instance @1: F(0dB) = 1.233 kHz, Phase Margin = 27.1 degrees,
+      Gain Margin = 6.0 dB at 1.732 kHz`; elle hesap 1232,8 Hz, 27,14°, 6,02 dB @ 1732 Hz. Satır 4 anlamlı basamak
+      yazar; `.db`'deki `PhaseMargin_1` daha çok (27,1416). `nobode` satırı belgedeki eğimli biçimden farklı:
+      `FRA @1: f0dB = 1232.82 Hz, phase margin = 27.142 deg, gain margin = 6.021 dB at 1732.05 Hz`.
+    - Kazanç payı f0dB'nin altındaki faz geçişinde ölçülmüyor (K = 16: "Gain Margin not measured (phase does not
+      cross 0 degrees)"); kazanç hiç 0 dB'ye inmezse ikisi de ölçülmüyor.
+    - Steplenmiş koşum `FRA Instance` satırı yazmıyor, adım başına `PhaseMargin_1`/`GainMargin_1` tablosu yazıyor
+      (ölçülmeyen pay `inf`). Bode dosyası `<devre>.fra_1.raw` da steplenmiş, ama adımlar ana `.log`'da.
+    - `.fra_1.raw`'daki `gain_1` -T: DC'de -4. `stability_margins(f, -gain_1)` LTspice'ın PM'ini verdi (27,1416°;
+      LTC3306A: 180 528 Hz, 81,148°, LTspice'ın `.db`'siyle aynı).
+    - Sessiz başarısızlıklar: FRA cihazı yoksa ".FRA requires at least one enabled fra device." (önek yok, rc=0);
+      gecikme Tstop'tan sonraysa yalnız `Warning:` ve "nothing was analysed"; tek frekans hatası "Error: Instance
+      @1: ..." diye, topraklı uç derleyici biçiminde (`<netlist>(4): FRA Instance @1 has a grounded terminal ...`).
+      `.fra` başka bir analizle birlikteyse "More than one analysis specified."
+    - ADI'nin LTC3306A örneği 12,5 sn'de koştu (threads=1); log kararlı hal zamanını, ölçülen anahtarlama frekansını
+      (1,998 MHz) ve ana `.raw`'daki uyarım tonunu yazıyor. Empedans (`zm`) koşumu logda pay satırı yazmıyor.
+    - Frekansın birimi değere göre ve yalnız üç birim: Hz'de bir ondalık ("0.1 Hz", "12.3 Hz"), kHz'de üç ondalık
+      ("1.233 kHz"), MHz kısaltılmadan üç ondalık ("1.233 Megahertz", 1 GHz kutupta bile "1232.820 Megahertz").
+      mHz ve GHz yazılmıyor (aynı döngü, kutup 0,1 Hz ... 1 GHz; fstart=10m, fend=10G). Hz altında satır kaba:
+      0,123 Hz'lik geçiş "0.1 Hz"; kesin değer için `fra_margins`.
+    → `parse_fra_results`, `SimulationResult.fra`, `fra_margins`; `.fra` analiz komutu sayılır.
 
 ---
 

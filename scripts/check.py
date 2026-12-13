@@ -34,7 +34,9 @@ def walk(base, suffixes):
 def asc_problem(path):
     """
     LTspice ``.asc``'yi cp1252 ya da UTF-16LE okur. Edit/Write araçları dosyayı UTF-8 sanıp ``µ``'yü U+FFFD
-    (EF BF BD) yapar; UTF-8 ile yazılan ``µ`` (C2 B5) LTspice'ta ``Âµ`` = 1 F okunur.
+    (EF BF BD) yapar; UTF-8 ile yazılan ``µ`` (C2 B5) LTspice'ta ``Âµ`` = 1 F okunur. Yunanca ``μ`` (U+03BC) UTF-8'de
+    (CE BC) ``Î¼`` okunur, değer yine milyon kat büyük olur (ADI TROUBLESHOOTING-GUIDE "Mis-Encoded Micro Sign";
+    examples/12, LTspice 26.2.1). UTF-16LE'deki Yunanca ``μ`` doğru okunur: encode_asc_text onu öyle yazar.
     """
     data = path.read_bytes()
     # UTF-16LE: BOM'lu ya da BOM'suz (encode_asc_text ve LTspice BOM'suz yazar; baştaki NUL baytları ele verir)
@@ -43,13 +45,20 @@ def asc_problem(path):
         text = data[2 if bom else 0:].decode("utf-16-le", errors="replace")
         if "�" in text:
             return "UTF-16 içinde U+FFFD"
-        return "UTF-8 ile yazılmış µ (Âµ = 1 F)" if "Âµ" in text else None
+        if "Âµ" in text:
+            return "UTF-8 ile yazılmış µ (Âµ = 1 F)"
+        if "Î¼" in text:
+            return "UTF-8 ile yazılmış Yunanca μ (Î¼ = 1 F)"
+        # LTspice 26.2.1'in netlisteri BOM'lu UTF-16 şemayı reddeder (examples/12); LTspice BOM'suz yazar
+        return "UTF-16 BOM (LTspice: Unknown schematic syntax)" if bom else None
     if data.startswith(b"\xef\xbb\xbf"):
         return "UTF-8 BOM (LTspice cp1252 bekler)"
     if b"\xef\xbf\xbd" in data:
         return "U+FFFD: µ gibi bir karakter Edit/Write ile bozulmuş"
     if b"\xc2\xb5" in data:
         return "UTF-8 ile yazılmış µ (LTspice Âµ = 1 F okur)"
+    if b"\xce\xbc" in data:
+        return "UTF-8 ile yazılmış Yunanca μ (LTspice Î¼ = 1 F okur)"
     return None
 
 

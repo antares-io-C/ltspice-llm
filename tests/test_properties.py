@@ -9,6 +9,7 @@ Buradaki beklentiler koddan değil kaynaktan gelir: ADI SPICE-SYNTAX-REFERENCE �
 Daha çok örnek: ``HYPOTHESIS_PROFILE=ci python -m pytest tests/test_properties.py``
 """
 
+import importlib.util
 import math
 import re
 import tempfile
@@ -24,6 +25,12 @@ from ltspice_llm.board import _closest_seg_seg, parse_sexpr, read_kicad_board
 from ltspice_llm.netlist import insert_before_end
 from ltspice_llm.quantizer import SERIES_MAP, format_spice_value, parse_spice_value, snap_to_e_series
 from ltspice_llm.schematic import decode_asc_bytes, encode_asc_text
+
+# scripts/ bir paket değil: kalite kapısı tests/test_harness.py'deki gibi dosyasından yüklenir
+_gate_spec = importlib.util.spec_from_file_location(
+    "check_gate_properties", Path(__file__).resolve().parents[1] / "scripts" / "check.py")
+check_gate = importlib.util.module_from_spec(_gate_spec)
+_gate_spec.loader.exec_module(check_gate)
 
 # ADI SPICE-SYNTAX-REFERENCE "Engineering Multipliers" tablosu (büyük/küçük harf duyarsız; M = mili).
 ADI_MULTIPLIERS = {"T": 1e12, "G": 1e9, "Meg": 1e6, "K": 1e3, "mil": 25.4e-6, "m": 1e-3, "u": 1e-6,
@@ -115,9 +122,8 @@ def test_snap_error_pct_is_relative_error(x, series):
 
 # --------------------------------------------------------------------------- .asc kodlaması
 # .asc bir metin dosyasıdır ve her zaman "Version 4" ile başlar; denetim karakteri (NUL...) içermez.
-asc_text = st.text(st.characters(exclude_categories=("Cs", "Cc")) | st.sampled_from("\r\n\t")).map(
-    lambda body: "Version 4\r\n" + body
-)
+asc_body = st.text(st.characters(exclude_categories=("Cs", "Cc")) | st.sampled_from("\r\n\t"))
+asc_text = asc_body.map(lambda body: "Version 4\r\n" + body)
 
 
 @given(asc_text)
@@ -133,6 +139,34 @@ def test_asc_micro_sign_is_never_utf8(value):
     data = encode_asc_text(f"Version 4\r\nSYMATTR Value {value}µ\r\n")
     assert data.count(b"\xb5") == value.count("µ") + 1
     assert b"\xc2\xb5" not in data
+
+
+# Kalite kapısının ve Stop hook'unun .asc denetimi (scripts/check.py asc_problem). ADI TROUBLESHOOTING-GUIDE
+# "Mis-Encoded Micro Sign" (2026-11-28): UTF-8 şemadaki Yunanca μ 'Î¼' okunur. examples/12 (LTspice 26.2.1): UTF-8'de
+# C = 1 F, encode_asc_text'in yazdığı BOM'suz UTF-16LE'de 1 µF. Metnin kendisi bozuksa (U+FFFD ya da onun cp1252
+# görünümü 'ï¿½', 'Âµ', 'Î¼') kapı haklı olarak bildirir; o metinler kabul özelliğinin dışındadır.
+CORRUPT_IN_TEXT = ("\ufffd", "ï¿½", "Âµ", "Î¼")
+
+
+def gate_problem(data):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "x.asc"
+        path.write_bytes(data)
+        return check_gate.asc_problem(path)
+
+
+@given(asc_text)
+@example("Version 4\r\nTEXT 0 0 Left 2 ;R1 ¼W\r\n")      # cp1252'de tek BC: Yunanca μ'nün UTF-8'deki (CE BC) 2. baytı
+@example("Version 4\r\nTEXT 0 0 Left 2 ;R1 ¼W Ω\r\n")    # Ω cp1252'de yok, UTF-16LE'ye düşer; ¼ orada BC 00
+@example("Version 4\r\nSYMATTR Value 1μ\r\n")            # UTF-16LE'ye düşer (BC 03)
+def test_gate_accepts_what_encode_asc_text_writes(text):
+    assume(not any(bad in text for bad in CORRUPT_IN_TEXT))
+    assert gate_problem(encode_asc_text(text)) is None
+
+
+@given(asc_body, asc_body)
+def test_gate_rejects_any_utf8_asc_with_greek_mu(before, after):
+    assert gate_problem(f"Version 4\r\n{before}1μ{after}".encode("utf-8")) is not None
 
 
 # --------------------------------------------------------------------------- netlist metni

@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import contextvars
 import copy
+import glob
 import json
 import math
 import re
@@ -48,7 +49,7 @@ from .quantizer import quantize_circuit_parameters
 from .reference import ReferenceDocs, find_model_definitions
 from .schematic import AscSchematic, write_asc_file
 from .specs import check_specs, measurement_steps, numerical_spread, require_model
-from .stability import _step_params, raw_loop_margins
+from .stability import _step_params, fra_margins, raw_loop_margins
 from .visualizer import WaveformVisualizer
 
 #: `get_ltspice_tool_schemas(format=...)` için desteklenen biçimler
@@ -614,7 +615,9 @@ def _extended_tool_schemas() -> List[Dict[str, Any]]:
                 "düşük empedanslı bir çıkışla yüksek empedanslı bir giriş arasında durmalı. Döngü kazancı "
                 "T = -V(loop_output)/V(loop_input). Birden çok geçiş varsa hepsi listelenir; steplenmiş koşumda her "
                 "adım (1'den) ayrı sonuçtur ve 'params' o adımın parametre değerlerini verir. Paylar kararlılığı tek "
-                "başına kanıtlamaz: uyarılara bak."
+                "başına kanıtlamaz: uyarılara bak. LTspice 26.2'nin otomatik FRA'sıyla ('@1 OUT FB' cihazı ve '.fra'; "
+                "anahtarlamalı güç kaynağında .ac yerine bu) koşulmuş devrede loop_input/loop_output verme: paylar "
+                "FRA cihazı başına '<devre>.fra_<cihaz>.raw' Bode verisinden hesaplanır."
             ),
             "parameters": {
                 "type": "object",
@@ -622,14 +625,16 @@ def _extended_tool_schemas() -> List[Dict[str, Any]]:
                     "circuit_name": {"type": "string", "description": "AC analizi yapılmış devrenin adı."},
                     "loop_input": {
                         "type": "string",
-                        "description": "Enjeksiyon kaynağının döngüye sürdüğü düğüm ya da iz (örn: 'x' ya da 'V(x)').",
+                        "description": "Enjeksiyon kaynağının döngüye sürdüğü düğüm ya da iz (örn: 'x' ya da 'V(x)'). "
+                                       ".ac koşumunda gerekli; .fra koşumunda verilmez.",
                     },
                     "loop_output": {
                         "type": "string",
-                        "description": "Döngünün kaynağa geri döndüğü düğüm ya da iz (örn: 'y' ya da 'V(y)').",
+                        "description": "Döngünün kaynağa geri döndüğü düğüm ya da iz (örn: 'y' ya da 'V(y)'). "
+                                       ".ac koşumunda gerekli; .fra koşumunda verilmez.",
                     },
                 },
-                "required": ["circuit_name", "loop_input", "loop_output"],
+                "required": ["circuit_name"],
             },
         },
         {
@@ -747,7 +752,8 @@ def convert_tool_schemas(schemas: List[Dict[str, Any]], fmt: str = "generic") ->
     - ``gemini``: ``[{"function_declarations": [...]}]``; Gemini'nin desteklemediği ``additionalProperties`` ve
       ``default`` anahtarları çıkarılır, parametresiz araçlarda ``parameters`` alanı atlanır.
 
-    Biçimler sağlayıcı dokümantasyonuna göre üretilir; canlı API üzerinde otomatik test edilmez.
+    Biçimler sağlayıcı dokümantasyonuna göre üretilir ve resmî SDK'ların tür tanımlarıyla çevrimdışı sınanır
+    (``anthropic``, ``openai``, ``google-genai``, ``jsonschema``; tests/test_provider_schemas.py); canlı API'de değil.
     """
     fmt = fmt.lower()
     if fmt not in TOOL_SCHEMA_FORMATS:
@@ -1752,7 +1758,29 @@ def _tool_verify_specs(args: Dict[str, Any], name: str, adapter: LTSpiceAdapter)
     return result
 
 
+def _fra_loop_stability(files: List[Path]) -> Dict[str, Any]:
+    """``.fra`` koşumunun Bode dosyalarından (``<devre>.fra_<cihaz>.raw``) cihaz başına paylar (`fra_margins`)."""
+    instances: List[Dict[str, Any]] = []
+    for path in files:
+        entry: Dict[str, Any] = {"instance": "@" + path.name.rsplit(".fra_", 1)[1][: -len(".raw")], "bode_raw": path.name}
+        try:
+            entry.update(fra_margins(path))
+        except ValueError as ex:
+            entry["error"] = str(ex)
+        instances.append(entry)
+    measured = [e for e in instances if "error" not in e]
+    if not measured:
+        return {"status": "ERROR", "source": "fra", "instances": instances,
+                "message": "Hiçbir FRA cihazının döngü kazancı payı hesaplanamadı: " + "; ".join(e["error"] for e in instances)}
+    return {"status": "SUCCESS", "source": "fra", "instances": instances,
+            "message": f"{len(measured)} FRA cihazı için kararlılık payları hesaplandı (T = -gain_<cihaz>)."}
+
+
 def _tool_loop_stability(args: Dict[str, Any], name: str, adapter: LTSpiceAdapter) -> Dict[str, Any]:
+    if not (str(args.get("loop_input") or "").strip() or str(args.get("loop_output") or "").strip()):
+        fra_files = sorted(adapter.workspace_dir.glob(f"{glob.escape(name)}.fra_*.raw"))
+        if fra_files:
+            return _fra_loop_stability(fra_files)
     raw_file = adapter.workspace_dir / f"{name}.raw"
     if not raw_file.exists():
         return {"status": "ERROR", "message": f".raw dosyası bulunamadı: {raw_file}. Önce devreyi simüle edin."}

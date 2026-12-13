@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .parser import ALL_TRACES, LogParser, open_raw, raw_analysis_kind, raw_axis_values, raw_steps, raw_wave
+from .parser import (
+    ALL_TRACES, LogParser, _raw_header, open_raw, raw_analysis_kind, raw_axis_values, raw_steps, raw_wave,
+)
 
 
 def _validated(freq_hz: ArrayLike, loop_gain: ArrayLike) -> Tuple[np.ndarray, np.ndarray]:
@@ -205,3 +207,48 @@ def raw_loop_margins(raw_path: Union[str, Path], loop_input: str, loop_output: s
         for entry, values in zip(steps, params):
             entry["params"] = values
     return {"loop_gain": f"-{out}/{inp}", "steps": steps}
+
+
+def fra_margins(raw_path: Union[str, Path], trace: Optional[str] = None) -> Dict[str, Any]:
+    """LTspice ``.fra`` koşumunun Bode ``.raw``'ından (``<devre>.fra_<cihaz>.raw``) kararlılık payları.
+
+    LTspice'ın kazanç izi (``gain_1``) -T'dir: düşük frekansta ∠ = 0°'dir ve LTspice payı ∠'nın 0°'ye uzaklığından ölçer
+    (ölçüm 2026-12-09, LTspice 26.2.1: üç eş kutuplu döngüde DC'de gain_1 = -4; LTspice'ın kendi PM'i 27,1416°,
+    ``stability_margins(f, -gain_1)`` 27,1416°; tests/test_fra.py). Bu yüzden iz işareti çevrilip `stability_margins`'e
+    verilir. Logdaki ``FRA Instance`` satırı 4 anlamlı basamak yazar; bu fonksiyon aynı veriden tam çözünürlükle hesaplar ve
+    birden çok geçişi listeler.
+
+    Args:
+        raw_path: ``.fra_<cihaz>.raw`` yolu (ana ``.raw`` değil: o, zaman tanımındaki oturma koşumudur).
+        trace: Kazanç izi; verilmezse dosya adındaki cihazın ``gain_<cihaz>`` izi, o yoksa tek ``gain_`` izi.
+
+    Raises:
+        ValueError: Dosya FRA Bode verisi değilse, nokta yoksa (analiz yapılmadı), steplenmişse ya da yalnızca empedans
+            (``zm``) izi varsa.
+    """
+    path = Path(raw_path)
+    header = _raw_header(path)
+    if header.get("Plotname", "").strip().lower() != "frequency response analysis":
+        raise ValueError(f"'{path.name}' .fra Bode verisi değil (Plotname: {header.get('Plotname')!r}); "
+                         "LTspice onu '<devre>.fra_<cihaz>.raw' adıyla yazar")
+    if "stepped" in header.get("Flags", "").lower():
+        raise ValueError(f"'{path.name}' steplenmiş bir .fra koşumu; adım başına paylar sonucun 'fra' alanında "
+                         "(LTspice'ın PhaseMargin_<cihaz>/GainMargin_<cihaz> tablosu)")
+    if header.get("No. Points", "").strip() in ("", "0"):
+        raise ValueError(f"'{path.name}' hiç frekans noktası içermiyor: analiz yapılmadı (logdaki FRA sorunlarına bakın)")
+    raw = open_raw(path, traces=ALL_TRACES)
+    names = [n for n in raw.get_trace_names() if n.lower() != "frequency"]
+    if trace is None:
+        inst = path.name.lower().rsplit(".fra_", 1)[-1].removesuffix(".raw") if ".fra_" in path.name.lower() else ""
+        gains = [n for n in names if n.lower().startswith("gain_")]
+        exact = [n for n in gains if n.lower() == f"gain_{inst}"]
+        if not (exact or len(gains) == 1):
+            raise ValueError(f"'{path.name}' dosyasında döngü kazancı izi seçilemedi: {', '.join(names)}. "
+                             "Empedans (zm) ölçümünün kararlılık payı yoktur; kazanç izini 'trace' ile verin")
+        trace = (exact or gains)[0]
+    elif trace not in names:
+        raise ValueError(f"'{trace}' izi yok; mevcut izler: {', '.join(names)}")
+    axis = raw_axis_values(raw)
+    if axis is None:
+        raise ValueError(f"'{path.name}' dosyasında frekans ekseni yok")
+    return {"trace": trace, **stability_margins(np.real(axis), -raw_wave(raw, trace))}

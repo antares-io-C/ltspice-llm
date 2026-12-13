@@ -1,0 +1,11 @@
+LTspice 26.2.1 for Windows
+Circuit: C:\ws\ref26_fra_no_device.net
+Start Time: Thu Dec 10 10:56:24 2026
+Options:threads=1
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = trap
+.FRA requires at least one enabled fra device.
+Total elapsed time: 0.013 seconds.

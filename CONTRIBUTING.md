@@ -38,4 +38,4 @@ Report security problems privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 
-By contributing, you agree that your contribution is licensed under GPL-3.0-or-later, like the rest of the project.
+By contributing, you agree that your contribution is licensed under AGPL-3.0-or-later, like the rest of the project.

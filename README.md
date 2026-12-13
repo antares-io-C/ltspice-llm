@@ -25,10 +25,13 @@ LLM or Python ──(circuit)──► ltspice-llm ──► LTspice (in the bac
 ## What you can do
 
 - **Simulate a netlist and get the numbers back.** LTspice runs headless; `.meas` results, the operating point and
-  errors come back as a Python dict. [examples/01_basic_simulation.py](examples/01_basic_simulation.py)
+  errors come back as a Python dict. You also get warnings for values LTspice reads differently from what was written,
+  without an error: `1M` on a resistor (milli, not mega), `4Farads` (femto), a micro sign broken by UTF-8 (`Âµ`, also
+  in a schematic), and a node connected to a single pin. [examples/01_basic_simulation.py](examples/01_basic_simulation.py)
 - **Plot waveforms.** Save `.tran` traces as PNG; the plotting tools can also return the image as Base64 for
   multimodal models. [examples/02_waveform_plotting.py](examples/02_waveform_plotting.py)
-- **Give a model LTspice as tools.** 10 tool schemas in OpenAI, Anthropic, Gemini or generic format;
+- **Give a model LTspice as tools.** 10 tool schemas in OpenAI, Anthropic, Gemini or generic format, checked offline
+  against the official SDKs' type definitions;
   `handle_tool_call` runs the model's tool calls. [examples/03_llm_function_calling_demo.py](examples/03_llm_function_calling_demo.py)
 - **Run the tool loop without writing it.** `AutonomousCircuitAgent` calls your model function, runs the tools it asks
   for and stops when the model stops calling tools. The example plays the model from a script, so it needs no API key.
@@ -63,6 +66,13 @@ LLM or Python ──(circuit)──► ltspice-llm ──► LTspice (in the bac
   phase margin of an op-amp follower and how an isolation resistor restores it.
   [examples/22_loop_stability_capacitive_load.py](examples/22_loop_stability_capacitive_load.py),
   [docs/GUIDE.md](docs/GUIDE.md#phase-and-gain-margin-of-a-feedback-loop)
+- **Read LTspice 26.2's automatic FRA (`.fra`), also for switching converters.** Each FRA device's crossover, phase
+  margin and gain margin arrive in the result's `fra` field, with the reason when a margin was not measured and the
+  device's errors (a run with no FRA device, which LTspice reports with exit code 0, is a failure). `fra_margins`
+  recomputes the margins at full resolution from the Bode file, and `analyze_loop_stability` reads it without nodes.
+  Tested on LTspice 26.2.1 logs: a three-pole loop matches the closed form, and ADI's LTC3306A example agrees with
+  LTspice's own figures. The example also measures how much `loadstate` shortens later runs of a switching
+  converter. [examples/24_fra_loop_gain.py](examples/24_fra_loop_gain.py), [tests/test_fra.py](tests/test_fra.py)
 - **Check results against specs.** Write the limits down and let the code decide: `verify_specs` compares a
   simulated circuit's `.meas` results with `min`/`max` limits and returns PASS, FAIL or UNVERIFIED per
   measurement, with the margin to the nearest limit. Every step of a stepped run is checked, and a measurement
@@ -71,6 +81,10 @@ LLM or Python ──(circuit)──► ltspice-llm ──► LTspice (in the bac
   change to the guard band. A stepped corner run names the `.step` values of the worst step, and `model_specs`
   checks the model against its datasheet first: if it fails, a design pass becomes UNVERIFIED.
   [docs/GUIDE.md](docs/GUIDE.md#checking-results-against-specs)
+- **Compare bench measurements with the simulation.** `compare_bench` reads the readings from the hardware (CSV or
+  JSONL), puts each next to the `.meas` result of the same name and decides whether they agree within the stated
+  uncertainties; a reading with no uncertainty gets no verdict. `bench_study` adds a "Measured on the hardware"
+  section to the report. [docs/GUIDE.md](docs/GUIDE.md#comparing-bench-measurements-with-the-simulation)
 - **Read trace lengths from a KiCad board.** `read_kicad_board` reads a `.kicad_pcb` file without KiCad, finds the
   shortest trace path between two pads and turns it into an R/L/C model for the netlist, with the dielectric and
   copper thickness taken from the board's stackup; the `read_board_trace` tool lets a model do the same. The reader
@@ -259,7 +273,7 @@ python scripts/check.py --full   # tests and examples against a real LTspice
 
 ## Limitations
 
-- Simulations have only been run on Windows with LTspice 26.1.1. The code also looks for LTspice on macOS and accepts
+- Simulations have only been run on Windows, with LTspice 26.1.1 and 26.2.1. The code also looks for LTspice on macOS and accepts
   a Wine wrapper on Linux through `LTSPICE_EXE`, but neither has been tested. CI runs only the tests that do not need
   LTspice (Ubuntu and Windows; Python 3.10, 3.12 and 3.14).
 - The tool layer (`handle_tool_call`, `AutonomousCircuitAgent`) rejects directives in a language model's netlist
@@ -282,7 +296,9 @@ python scripts/check.py --full   # tests and examples against a real LTspice
 
 ## License
 
-GPL-3.0-or-later; the full text is in [LICENSE](LICENSE). Copyright © 2026 ltspice-llm contributors.
+AGPL-3.0-or-later since 1.9.0; the full text is in [LICENSE](LICENSE). Versions up to 1.8.0 were released under
+GPL-3.0-or-later and stay under it. If you run a modified version as a service over a network, the AGPL requires you
+to offer its source code to the users of that service. Copyright © 2026 ltspice-llm contributors.
 
 LTspice is a registered trademark of Analog Devices, Inc. This project is not affiliated with or endorsed by Analog
 Devices. You need to install LTspice yourself; this repository does not distribute it.

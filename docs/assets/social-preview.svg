@@ -28,7 +28,7 @@
   </g>
   <g font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Arial, sans-serif" fill="#93A4B3">
     <text x="104" y="580" font-size="22">github.com/antares-io-C/ltspice-llm</text>
-    <text x="1176" y="580" font-size="22" text-anchor="end">Python · GPL-3.0-or-later</text>
+    <text x="1176" y="580" font-size="22" text-anchor="end">Python · AGPL-3.0-or-later</text>
     <text x="104" y="612" font-size="14" fill-opacity="0.8">LTspice is a registered trademark of Analog Devices, Inc. ltspice-llm is an independent project, not affiliated with or endorsed by Analog Devices.</text>
   </g>
 </svg>

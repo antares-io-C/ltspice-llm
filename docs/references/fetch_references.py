@@ -1,6 +1,6 @@
 """Dış kaynakları (app note, datasheet, el kitabı) indirir, doğrular ve aranabilir metne çevirir.
 
-Kullanım:
+Kullanım (önce ``pip install -e ".[refs]"``: PDF'yi metne çeviren pymupdf):
     python docs/references/fetch_references.py            # eksikleri indir, README.md'yi üret
     python docs/references/fetch_references.py --force    # hepsini yeniden indir
     python docs/references/fetch_references.py --only adi-an88 adi-mt094
@@ -233,6 +233,7 @@ def write_catalog(manifest: dict, index: dict) -> None:
         "düzenleyip betiği çalıştır.",
         "",
         "```",
+        'pip install -e ".[refs]"',
         "python docs/references/fetch_references.py",
         "```",
         "",
@@ -290,6 +291,12 @@ def main() -> int:
                 print(f"Bilinmeyen id: {', '.join(sorted(unknown))}", file=sys.stderr)
                 return 2
             docs = [d for d in docs if d["id"] in args.only]
+        # İndirmeden önce: pymupdf yoksa eskiden PDF inip inspect_pdf'te çöküyor, veri yazılmadan kayboluyordu.
+        try:
+            import pymupdf  # noqa: F401
+        except ImportError:
+            print('pymupdf bulunamadı (PDF\'i metne çevirir): pip install -e ".[refs]"', file=sys.stderr)
+            return 2
         if CURL is None:
             print(r"curl bulunamadı (Windows 10+ ile gelir: C:\Windows\System32\curl.exe)", file=sys.stderr)
             return 2

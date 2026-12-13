@@ -1,0 +1,11 @@
+* two-pole loop
+@1 y x
+R1 x n1 1k
+C1 n1 0 159.155n
+E1 b1 0 n1 0 1
+R2 b1 n2 1k
+C2 n2 0 159.155n
+E2 b2 0 n2 0 1
+E3 y 0 0 b2 4
+.fra
+.end

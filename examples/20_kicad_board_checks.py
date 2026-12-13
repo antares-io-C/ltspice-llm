@@ -62,13 +62,19 @@ DEMO_MAX_BYTES = 3 * 1024 * 1024
 
 # --------------------------------------------------------------------------------------------------- KiCad
 def find_kicad_python():
-    """KiCad'in Python'u: ``KICAD_PYTHON`` ortam değişkeni, yoksa ``C:\\Program Files\\KiCad\\<sürüm>\\bin\\python.exe``."""
+    """
+    KiCad'in Python'u: ``KICAD_PYTHON`` ortam değişkeni, yoksa ``<Program Files>\\KiCad\\<sürüm>\\bin\\python.exe``
+    ya da kullanıcı başına kurulumda ``%LOCALAPPDATA%\\Programs\\KiCad\\<sürüm>\\bin\\python.exe`` (winget böyle kurdu,
+    2026-12-09); birden çok kurulumda en yeni sürüm.
+    """
     explicit = os.environ.get("KICAD_PYTHON")
     if explicit:
         return Path(explicit) if Path(explicit).is_file() else None
-    found = sorted(glob.glob(os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "KiCad", "*", "bin",
-                                          "python.exe")), key=lambda p: [int(x) if x.isdigit() else 0 for x in
-                                                                         Path(p).parent.parent.name.split(".")])
+    roots = [os.environ.get("ProgramFiles", r"C:\Program Files")]
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(os.path.join(os.environ["LOCALAPPDATA"], "Programs"))
+    found = sorted((p for root in roots for p in glob.glob(os.path.join(root, "KiCad", "*", "bin", "python.exe"))),
+                   key=lambda p: [int(x) if x.isdigit() else 0 for x in Path(p).parent.parent.name.split(".")])
     return Path(found[-1]) if found else None
 
 

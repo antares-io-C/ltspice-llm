@@ -1,0 +1,6 @@
+* grounded terminal
+V1 a 0 1
+R1 a b 1k
+@1 b 0
+.fra
+.end

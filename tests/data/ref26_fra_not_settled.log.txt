@@ -1,0 +1,13 @@
+LTspice 26.2.1 for Windows
+Circuit: C:\ws\ref26_fra_not_settled.net
+Start Time: Thu Dec 10 10:56:23 2026
+Options:threads=1
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = trap
+.OP point found by inspection.
+.OP point found by inspection.
+Error: FRA @1: the circuit had not settled by 0.006 seconds. Give the fra device a "delay" at which it has settled, or the .fra a later stop time (tStop=). To lay the sweep out instead, give the fra device "oct" (or "dec"), an amplitude ("pp" or "pp0"), "tsettle", "delay", "fstart", "fend" and "tavgmin".
+Total elapsed time: 0.022 seconds.

@@ -15,6 +15,7 @@ from .parser import (
     ParsedLog,
     parse_convergence_report,
     parse_fourier_blocks,
+    parse_fra_results,
     read_measure_db,
 )
 from .reference import ReferenceDocs, find_model_definitions, ltspice_data_dir, ltspice_user_dir, reference_dir
@@ -32,8 +33,9 @@ from .board import (
 )
 from .compare import compare_measurements, compare_netlists
 from .export import export_waveforms_csv
+from .bench import BenchReading, bench_study, bench_table, compare_bench, load_bench_readings
 from .specs import check_specs, require_model
-from .stability import raw_loop_margins, stability_margins
+from .stability import fra_margins, raw_loop_margins, stability_margins
 from .circuit_agent import AutonomousCircuitAgent
 from .system_prompts import CIRCUIT_DESIGNER_SYSTEM_PROMPT, CIRCUIT_DESIGNER_SYSTEM_PROMPT_EN
 from .quantizer import (
@@ -69,7 +71,7 @@ from .parasitics import (
     mlcc_dc_bias_derating,
 )
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 __all__ = [
     "LTSpiceAdapter",
     "SimulationResult",
@@ -89,6 +91,7 @@ __all__ = [
     "WaveformSummary",
     "parse_convergence_report",
     "parse_fourier_blocks",
+    "parse_fra_results",
     "read_measure_db",
     "ReferenceDocs",
     "find_model_definitions",
@@ -105,7 +108,13 @@ __all__ = [
     "export_waveforms_csv",
     "stability_margins",
     "raw_loop_margins",
+    "fra_margins",
     "check_specs",
+    "BenchReading",
+    "compare_bench",
+    "load_bench_readings",
+    "bench_table",
+    "bench_study",
     "require_model",
     "read_kicad_board",
     "KicadBoard",

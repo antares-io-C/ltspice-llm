@@ -13,7 +13,7 @@ from typing import Dict, Iterable, List, Set, Tuple
 END_DIRECTIVE_RE = re.compile(r"^[ \t]*\.end[ \t\r]*(?:;.*)?$", re.IGNORECASE | re.MULTILINE)
 # Yalnızca satır başındaki gerçek analiz direktifleri (".options", yorum satırı vb. sayılmaz)
 ANALYSIS_DIRECTIVE_RE = re.compile(
-    r"^[ \t]*\.(?:tran|ac|dc|op|noise|four|tf)\b", re.IGNORECASE | re.MULTILINE
+    r"^[ \t]*\.(?:tran|ac|dc|op|noise|four|tf|fra)\b", re.IGNORECASE | re.MULTILINE
 )
 # ".step" direktifi (parametre, sıcaklık, Monte Carlo taramaları)
 STEP_DIRECTIVE_RE = re.compile(r"^[ \t]*\.step\b", re.IGNORECASE | re.MULTILINE)
@@ -255,6 +255,70 @@ def _element_nodes(tokens: List[str]) -> Tuple[List[str], List[str]]:
     if kind in _OPTIONAL_FOURTH_NODE and len(fields) > 3:
         maybe.append(fields[3])
     return fields[:count], maybe
+
+
+# ADI SPICE-SYNTAX-REFERENCE "Engineering Multipliers": sayıdan sonraki tanınmayan harfler yok sayılır. Anlamı değiştiren
+# üç yazımda LTspice hata vermez: "1M" mili (mega "1Meg"), "4Farads" 4 fF (F femto), "4.7Âµ" 4.7 (bozuk kodlanmış µ).
+_TAIL_VALUE_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?P<tail>[^\d\s.+-].*)$")
+
+
+def number_tail_warnings(content: str) -> List[str]:
+    """
+    Değeri yazıldığından farklı okunan R/C elemanları için uyarılar (ADI "Engineering Multipliers"):
+
+    - direnç ``1M`` (büyük M, ``Meg``/``mil`` değil): LTspice mili okur, mega ``1Meg``;
+    - kondansatör ``4Farads``/``1F`` (büyük F): femto okunur;
+    - ``4.7Âµ`` / ``4.7Î¼``: UTF-8 kaydedilmiş ``µ`` / Yunanca ``μ``, çarpan değildir, değer ``4.7`` olur
+      (direnç, kondansatör ve bobinde; ADI TROUBLESHOOTING "Mis-Encoded Micro Sign").
+
+    Gömülü ondalık uyarıdaki değere LTspice'ın okuduğu gibi yansır (``4M7`` = 4.7m, ``1.5M7`` = 2.2m; ADI
+    "Important Rules" ve examples/12 ölçümü).
+
+    Küçük ``m``/``f`` bilerek yazılmış mili/femto sayılır. ``.options reject_number_tails`` bunları da yakalar ama
+    ``100pF`` ve ``5V``'yi de hata yapar (examples/12); bu denetim yalnız anlamı değişenleri söyler. İlk satır başlıktır,
+    ilk ``.end``'den sonrası okunmaz.
+    """
+    warnings: List[str] = []
+    for line in ltspice_visible(content).splitlines()[1:]:
+        tokens = line.split(";", 1)[0].split()
+        if len(tokens) < 4 or tokens[0][0].upper() not in "RCL":
+            continue
+        name, value = tokens[0], tokens[3]
+        m = _TAIL_VALUE_RE.match(value)
+        if not m:
+            continue
+        number, tail = value[:m.start("tail")], m.group("tail")
+        # Gömülü ondalık (ADI "Important Rules": 6K34 = 6.34K). LTspice 26.2.1 ölçümü (examples/12): sondaki rakamlar
+        # işaretli sayıya ondalık olarak eklenir (4M7 = 4.7m, 1.5M7 = 2.2m, -1M5 = -0.5m); sayı noktayla başlar ya da
+        # biterse yok sayılır (.1M5 = 0.1m, 1.M5 = 1m)
+        bare = number.lstrip("+-")
+        decimals = re.match(r"\d+", tail[1:]) if bare[:1].isdigit() and bare[-1:].isdigit() else None
+        shown = f"{float(number) + (float('0.' + decimals.group()) if decimals else 0):.10g}"
+        if tail.startswith(("Â", "Î")):
+            warnings.append(f"{name} {value}: '{tail[:2]}' UTF-8 kaydedilmiş µ/μ'dür, çarpan değildir; LTspice değeri "
+                            f"{number} okur. 'u' yazın (ADI \"Mis-Encoded Micro Sign\").")
+        elif name[0].upper() == "R" and tail[0] == "M" and not tail.upper().startswith(("MEG", "MIL")):
+            warnings.append(f"{name} {value}: LTspice'ta M mili okunur ({shown}m Ω); mega için {shown}Meg yazın "
+                            "(ADI \"Engineering Multipliers\").")
+        elif name[0].upper() == "C" and tail[0] == "F":
+            warnings.append(f"{name} {value}: LTspice'ta F femto okunur ({shown} fF); farad için birimsiz yazın "
+                            "(ADI \"Engineering Multipliers\").")
+    return warnings
+
+
+def mis_encoded_micro_warnings(asc_text: str) -> List[str]:
+    """
+    LTspice'ın okuduğu gibi (cp1252) çözülmüş bir şemada UTF-8 kaydedilmiş ``µ`` (``Âµ``) ya da Yunanca ``μ``
+    (``Î¼``) içeren satırlar için tek uyarı. LTspice ``.asc``'de UTF-8'i tanımaz: ``4.7µ`` 4.7 okunur, hata ya da uyarı
+    vermez (ADI TROUBLESHOOTING "Mis-Encoded Micro Sign"; ölçüm LTspice 26.1.1, ``schematic.ASC_ENCODINGS``).
+    """
+    bad = [line.strip() for line in asc_text.splitlines() if "Âµ" in line or "Î¼" in line]
+    if not bad:
+        return []
+    more = f" (+{len(bad) - 5} satır)" if len(bad) > 5 else ""
+    return [f"Şema UTF-8 kaydedilmiş: µ/μ LTspice'ta 'Âµ'/'Î¼' okunur, çarpan değildir (4.7µ -> 4.7; ADI "
+            f"\"Mis-Encoded Micro Sign\"). Satırlar: {'; '.join(bad[:5])}{more}. Şemayı write_asc_file ile (cp1252) "
+            "yazın ya da 'u' kullanın."]
 
 
 def single_connection_nodes(content: str) -> List[Dict[str, str]]:

@@ -1,0 +1,5 @@
+* .fra without an fra device
+V1 a 0 1
+R1 a 0 1k
+.fra
+.end

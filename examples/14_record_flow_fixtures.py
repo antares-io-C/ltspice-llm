@@ -16,7 +16,9 @@ yol kullanıcı adını ve klasör düzenini gösterir (``tests/test_fixture_pri
 """
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 
 from ltspice_llm import AscSchematic, LTSpiceAdapter, handle_tool_call  # noqa: E402
 from ltspice_llm.parser import LogParser  # noqa: E402
+from ltspice_llm.reference import ltspice_data_dir  # noqa: E402
 
 DATA = ROOT / "tests" / "data"
 RC = """* rc flow fixture
@@ -468,10 +471,95 @@ def record_numerical(workspace):
         print(f"LTspice {adapter.ltspice_version()}: {' | '.join(shown)} -> tests/data/{name}.*")
 
 
+# .fra (LTspice 26.2'nin otomatik FRA'sı) için LOOP3'ün aynısı: Vinj yerine FRA cihazı. ``@1 y x``: out ucu döngünün düşük
+# empedanslı tarafı (E3'ün çıkışı y), in ucu yüksek empedanslı tarafı (R1'in girişi x); ADI CIRCUIT-ELEMENTS-REFERENCE
+# "Frequency Response Analyzer". Anahtarlamayan devre küçük sinyal AC ile ölçülür. Elle hesap (üç eş kutup, fp = 1 kHz,
+# T = K/(1 + jf/fp)³): f0dB = fp·sqrt(K^(2/3) - 1), PM = 180° - 3·atan(f0dB/fp), faz -180° geçişi fp·tan 60° = 1732 Hz,
+# orada |T| = K/8 -> GM = 20·log10(8/K). K = 4: 1232,8 Hz, 27,14°, 6,02 dB; K = 16: 2312,9 Hz, -19,86°.
+FRA_LOOP = ("R1 x n1 1k\nC1 n1 0 159.155n\nE1 b1 0 n1 0 1\nR2 b1 n2 1k\nC2 n2 0 159.155n\nE2 b2 0 n2 0 1\n"
+            "R3 b2 n3 1k\nC3 n3 0 159.155n\nE3 y 0 0 n3 {k}\n")
+FRA_CASES = {
+    # ad: (netlist, başarı beklentisi)
+    "ref26_fra_loop3_k4": ("* three-pole loop, automatic FRA\n@1 y x\n" + FRA_LOOP.format(k=4) + ".fra\n.end\n", True),
+    "ref26_fra_loop3_k16": ("* three-pole loop, K=16 (unstable)\n@1 y x\n" + FRA_LOOP.format(k=16) + ".fra\n.end\n",
+                            True),
+    "ref26_fra_loop3_nobode": ("* three-pole loop, nobode\n@1 y x nobode\n" + FRA_LOOP.format(k=4) + ".fra\n.end\n",
+                               True),
+    "ref26_fra_loop3_k05": ("* three-pole loop, K=0.5 (no crossover)\n@1 y x\n" + FRA_LOOP.format(k=0.5)
+                            + ".fra\n.end\n", True),
+    # İki kutup (R3/C3 yerine tampon): faz -180°'ye ulaşmaz. K = 4: f0dB = fp·sqrt(3) = 1732 Hz, PM = 180° - 2·60° = 60°
+    "ref26_fra_loop2_k4": ("* two-pole loop\n@1 y x\n" + FRA_LOOP.format(k=4).replace(
+        "R3 b2 n3 1k\nC3 n3 0 159.155n\nE3 y 0 0 n3 4\n", "E3 y 0 0 b2 4\n") + ".fra\n.end\n", True),
+    # Aynı döngü kutup 100 Hz ve 1 MHz'te: LTspice frekansı Hz ve MHz önekiyle yazar (yalnız kHz sınanmasın)
+    "ref26_fra_loop3_k4_100hz": ("* three-pole loop, fp = 100 Hz\n@1 y x\n"
+                                 + FRA_LOOP.format(k=4).replace("159.155n", "1.59155u") + ".fra\n.end\n", True),
+    "ref26_fra_loop3_k4_1meg": ("* three-pole loop, fp = 1 MHz\n@1 y x\n"
+                                + FRA_LOOP.format(k=4).replace("159.155n", "159.155p") + ".fra\n.end\n", True),
+    # Hz altı ve GHz: birimin biçimini ölçmek için (fstart/fend varsayılan 1 Hz - 1 GHz aralığının dışına)
+    "ref26_fra_loop3_k4_10hz": ("* three-pole loop, fp = 10 Hz\n@1 y x\n"
+                                + FRA_LOOP.format(k=4).replace("159.155n", "15.9155u") + ".fra\n.end\n", True),
+    "ref26_fra_loop3_k4_0p1hz": ("* three-pole loop, fp = 0.1 Hz\n@1 y x fstart=10m\n"
+                                 + FRA_LOOP.format(k=4).replace("159.155n", "1.59155m") + ".fra\n.end\n", True),
+    "ref26_fra_loop3_k4_1g": ("* three-pole loop, fp = 1 GHz\n@1 y x fend=10G\n"
+                              + FRA_LOOP.format(k=4).replace("159.155n", "159.155f") + ".fra\n.end\n", True),
+    "ref26_fra_loop3_step": ("* three-pole loop, stepped\n@1 y x\n" + FRA_LOOP.format(k="{k}")
+                             + ".step param k list 4 16\n.fra\n.end\n", True),
+    "ref26_fra_delay_after_tstop": ("* delay later than Tstop\n@1 y x delay=10m\n" + FRA_LOOP.format(k=4)
+                                    + ".fra Tstop=1m\n.end\n", True),
+    # 1 s zaman sabitli RC 5 ms'lik varsayılan beklemede oturmaz: hata, analiz başlamaz
+    "ref26_fra_not_settled": ("* slow rc never settles\nV1 in 0 PWL(0 0 1m 1)\nR1 in x 1Meg\nC1 x 0 1u\nE1 y 0 x 0 1\n"
+                              "@1 y z\nR9 z 0 1k\n.fra\n.end\n", False),
+    # Empedans (zm): logda sonuç satırı yok, veri .fra_z1.raw'da (impedance_z1); 10 Ω || 1 µF
+    # FRA cihazı yok: LTspice analiz yapmaz, rc=0, logda önek yok; adaptör hata saymalı
+    "ref26_fra_no_device": ("* .fra without an fra device\nV1 a 0 1\nR1 a 0 1k\n.fra\n.end\n", False),
+    # Tek frekans (fstart = fend) genliksiz: "Error: Instance @1: ..." (satırda 'FRA' yok)
+    "ref26_fra_single_freq": ("* single frequency without amplitude\nE1 y 0 0 x 4\n@1 y x fstart=1k fend=1k\n"
+                              "R1 x 0 1k\n.fra\n.end\n", False),
+    # Topraklı uç, refnode yok: derleyici biçimi "<netlist>(4): FRA Instance @1 has a grounded terminal ..."
+    "ref26_fra_grounded_terminal": ("* grounded terminal\nV1 a 0 1\nR1 a b 1k\n@1 b 0\n.fra\n.end\n", False),
+    "ref26_fra_zm_rc": ("* rc output impedance\nV1 in 0 1\nR1 in y 10\nC1 y 0 1u\n@z1 y 0 zm pp=1m\n.fra\n.end\n", True),
+}
+
+
+def _fra_log(res, workspace):
+    """Logun metni; çalışma alanı ``C:\\ws``, LTspice kullanıcı klasörü ``%LOCALAPPDATA%`` olur (kayıt yolu kalmaz)."""
+    log = LogParser.read_text(res.log_path).replace(str(workspace), r"C:\ws")
+    local = os.environ.get("LOCALAPPDATA")
+    return log.replace(local, "%LOCALAPPDATA%") if local else log
+
+
+def record_fra(workspace):
+    """LTspice 26.2 ``.fra`` logları (tests/test_fra.py): anahtarlamayan döngüler ve ADI'nin LTC3306A FRA örneği."""
+    adapter = LTSpiceAdapter(workspace_dir=workspace, solver_threads=1)
+    for name, (net, ok) in FRA_CASES.items():
+        res = adapter.run_netlist(net, circuit_name=name, treat_as_text=True)
+        if res.success != ok or res.log_path is None:
+            raise SystemExit(f"{name}: başarı {res.success}, beklenen {ok}: {res.errors}")
+        (DATA / f"{name}.log.txt").write_text(_fra_log(res, workspace), encoding="utf-8", newline="")
+        (DATA / f"{name}.net").write_text(net, encoding="utf-8", newline="")
+        print(f"LTspice {adapter.ltspice_version()}: -> tests/data/{name}.log.txt")
+    # Bode verisi (fra_margins) ve sahte süreç testleri için iki koşumun ana .raw'ı (zaman tanımında oturma koşumu);
+    # analiz yapmayan koşumun boş Bode dosyası ve steplenmiş Bode dosyası (fra_margins ikisini de reddeder)
+    for bode in ("ref26_fra_loop3_k4.fra_1.raw", "ref26_fra_zm_rc.fra_z1.raw", "ref26_fra_loop3_k4.raw",
+                 "ref26_fra_delay_after_tstop.raw", "ref26_fra_delay_after_tstop.fra_1.raw",
+                 "ref26_fra_loop3_step.fra_1.raw"):
+        copy_raw(workspace / bode, DATA / bode, workspace)
+    # Anahtarlamalı devre: ADI'nin örneği (LTspice ile gelir, depoya girmez), kendi klasöründe (çalışma alanında) koşar
+    src = ltspice_data_dir() / "examples" / "Educational" / "FRA" / "fra_eg1_LTC3306A.asc"
+    asc = workspace / "ref26_fra_ltc3306a.asc"
+    shutil.copyfile(src, asc)
+    res = adapter.run_netlist(asc, circuit_name=asc.stem, timeout=900)
+    if not res.success:
+        raise SystemExit(f"{asc.name}: {res.errors}")
+    (DATA / "ref26_fra_ltc3306a.log.txt").write_text(_fra_log(res, workspace), encoding="utf-8", newline="")
+    copy_raw(workspace / "ref26_fra_ltc3306a.fra_1.raw", DATA / "ref26_fra_ltc3306a.fra_1.raw", workspace)
+    print(f"LTspice {adapter.ltspice_version()}: {res.elapsed_seconds:.1f} sn -> tests/data/ref26_fra_ltc3306a.*")
+
+
 RECORDERS = {"flow": record_flow, "mc": record_monte_carlo, "safety": record_safety, "schematic": record_schematic,
              "crash": record_crash, "mean": record_mean, "stepraw": record_step_raw, "tstart": record_tstart,
              "ini": record_ini, "measnames": record_meas_names, "compare": record_compare, "loop3": record_loop3,
-             "numerical": record_numerical}
+             "numerical": record_numerical, "fra": record_fra}
 
 
 def main(argv=None):

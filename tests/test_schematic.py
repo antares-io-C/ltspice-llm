@@ -185,3 +185,64 @@ def test_from_dict_rejects_a_connection_to_an_unknown_instance():
     with pytest.raises(ValueError, match="VX"):
         AscSchematic.from_dict(data)
 
+
+
+_CANONICAL = {
+    "symbols": [
+        {"name": "voltage", "x": 100, "y": 200, "inst_name": "V1", "value": "1"},
+        {"name": "res", "x": 300, "y": 200, "inst_name": "R1", "value": "1k"},
+        {"name": "cap", "x": 400, "y": 200, "inst_name": "C1", "value": "100n"},
+    ],
+    "wires": [[0, 0, 0, 48]],
+    "connections": [
+        {"from_inst": "V1", "from_pin": "+", "to_inst": "R1", "to_pin": "1"},
+        {"from": "R1:2", "to": "C1:1"},
+        {"from": "C1:2", "to": [416, 320]},
+    ],
+    "grounds": [[100, 296]],
+    "net_labels": [{"x": 316, "y": 296, "name": "VMID"}],
+    "directives": [".tran 10m"],
+    "comments": ["RC"],
+}
+
+
+@pytest.mark.parametrize("variant", [
+    # from_dict belgesinin saydığı eş yazımlar: inst_name anahtarlı sembol sözlüğü, x1..y2 tel sözlüğü, nokta olarak
+    # [inst, pin], "R1.2"/"R1/2", {"inst", "pin"}, {"x", "y"}; {"x", "y"} toprak, [x, y, ad] etiket, {"text"} metin
+    {"symbols": {s["inst_name"]: {k: v for k, v in s.items() if k != "inst_name"} for s in _CANONICAL["symbols"]}},
+    {"wires": [{"x1": 0, "y1": 0, "x2": 0, "y2": 48}]},
+    {"connections": [{"from": ["V1", "+"], "to": {"inst": "R1", "pin": "1"}},
+                     {"from": "R1.2", "to": "C1/1"},
+                     {"from": {"sym": "C1", "pin": "2"}, "to": {"x": 416, "y": 320}}]},
+    {"grounds": [{"x": 100, "y": 296}]},
+    {"net_labels": None, "flags": [[316, 296, "VMID"]]},
+    {"directives": [{"text": ".tran 10m"}], "comments": [{"text": "RC"}]},
+], ids=["sembol-sozlugu", "tel-sozlugu", "nokta-bicimleri", "toprak-sozlugu", "etiket-listesi", "metin-sozlugu"])
+def test_from_dict_synonyms_render_the_same_schematic(variant):
+    """Eş yazım, belgelenen ve yukarıda sınanan biçimle aynı .asc'yi verir (oracle: kanonik biçimin çıktısı)."""
+    data = {**_CANONICAL, **variant}
+    assert AscSchematic.from_dict(data).render() == AscSchematic.from_dict(_CANONICAL).render()
+
+
+def test_from_dict_places_texts_where_asked_and_keeps_raw_text_entries():
+    sch = AscSchematic.from_dict({
+        "directives": [{"text": ".op", "x": 50, "y": 60}],
+        "comments": [{"text": "not", "x": 70, "y": 80}],
+        "texts": [{"text": ".step param r 1 2 1", "x": 5, "y": 6, "alignment": "Right", "size": 1},
+                  {"text": "yorum", "is_directive": False}],
+    })
+    lines = sch.render().splitlines()
+    for line in ("TEXT 50 60 Left 2 !.op", "TEXT 70 80 Left 2 ;not", "TEXT 5 6 Right 1 !.step param r 1 2 1",
+                 "TEXT 0 0 Left 2 ;yorum"):
+        assert lines.count(line) == 1, line
+
+
+def test_from_dict_rejects_an_unresolvable_point():
+    data = {"symbols": [{"name": "res", "x": 0, "y": 0, "inst_name": "R1"}], "connections": [{"from": "R1", "to": [0, 0]}]}
+    with pytest.raises(ValueError, match="Bağlantı noktası çözülemedi: 'R1'"):
+        AscSchematic.from_dict(data)
+
+
+def test_save_gives_the_file_the_asc_suffix(tmp_path: Path):
+    saved = AscSchematic().save(tmp_path / "devre.txt")
+    assert saved == tmp_path / "devre.asc" and saved.is_file() and not (tmp_path / "devre.txt").exists()

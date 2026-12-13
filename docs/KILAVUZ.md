@@ -124,6 +124,7 @@ ltspice-llm/
 │   └── mutants.py                # Elle seçilmiş mutantlarla test gücü ölçümü
 ├── tests/                        # Testler, Hypothesis property testleri, gerçek LTspice log örnekleri (tests/data/)
 ├── .github/workflows/tests.yml   # CI: scripts/check.py (LTspice gerektirmeyen testler)
+├── .github/workflows/release.yml # v* etiketinde paketi kurar ve denetler (yayımlamaz)
 ├── interactive_designer.py       # İnteraktif terminal arayüzü (CLI, [G] ile GUI açma)
 ├── pyproject.toml                # Paket konfigürasyonu (sürüm: ltspice_llm.__version__)
 ├── CHANGELOG.md
@@ -283,6 +284,30 @@ margins = stability_margins(freq_hz, loop_gain)  # kendi karmaşık T(jω) örne
 - `analyze_loop_stability` aracı aynısını model için yapar (genişletilmiş küme). Testler onu, payları kapalı biçimde bilinen üç kutuplu bir döngünün LTspice koşumuna karşı denetler.
 - Uçtan uca örnek: [examples/22_loop_stability_capacitive_load.py](../examples/22_loop_stability_capacitive_load.py) kapasitif yükün op-amp izleyicinin faz payını ne kadar düşürdüğünü ve yalıtım direncinin onu nasıl geri kazandırdığını ölçer, sonucu adım yanıtındaki aşmayla karşılaştırır.
 
+### Otomatik FRA (LTspice 26.2)
+
+LTspice 26.2 döngüyü kendisi açıp ölçebilir. Döngüye bir FRA cihazı `@1 out in` koyun (`out` düşük empedanslı, `in` yüksek empedanslı taraf) ve tek analiz komutu `.fra` olsun. Anahtarlamayan devre 1 Hz - 1 GHz arasında küçük sinyal AC ile, anahtarlamalı dönüştürücü oturduktan sonra zaman tanımında ölçülür. Sözdizimi: ADI CIRCUIT-ELEMENTS-REFERENCE "Frequency Response Analyzer".
+
+```python
+from ltspice_llm import LTSpiceAdapter, fra_margins
+
+run = LTSpiceAdapter().run_netlist(netlist, circuit_name="buck", treat_as_text=True)
+for entry in run.fra:
+    # {"instance": "@1", "source": "bode", "crossover_hz": ..., "phase_margin_deg": ..., "gain_margin_db": ...,
+    #  "phase_crossover_hz": ..., "not_measured": [...], "problems": [...], "bode_raw": ".../buck.fra_1.raw", ...}
+    if entry["bode_raw"]:
+        margins = fra_margins(entry["bode_raw"])  # Bode dosyasından, tam çözünürlükle
+```
+
+- Log satırı yuvarlar: faz payını 0,1°'ye, frekansı 1 kHz altında 0,1 Hz'e, kHz'de 1 Hz'e, üstünde 1 kHz'e (LTspice "Megahertz" yazar, MHz ya da GHz yazmaz). `fra_margins` payları `<devre>.fra_<cihaz>.raw`'dan yeniden hesaplar. LTspice'ın `gain_1` izi -T'dir, döngü kazancı `T = -gain_1`; ADI'nin LTC3306A örneğinde sonuç LTspice'ın kendi değerleriyle örtüşür.
+- Ölçülmeyen pay sonuçta yoktur, nedeni `not_measured`'dadır ("Gain Margin not measured (phase does not cross 0 degrees)"). Cihazın hataları `problems`'tadır. FRA cihazı olmayan koşum başarısız sayılır; LTspice çıkış kodu 0 döner ve `Error:` öneki yazmaz. Hiçbir şey analiz etmeyen cihaz (`delay`'i `Tstop`'tan sonra) uyarı verir, Bode dosyasında nokta yoktur.
+- Steplenmiş koşum cihaz başına sonuç satırı yazmaz: her adımın payı LTspice'ın `PhaseMargin_1`/`GainMargin_1` tablosundan gelir (`"source": "step_table"`, `step` ve `params` ile). Bode dosyası da steplenmiştir, `fra_margins` onu reddeder.
+- Empedans cihazı (`zm`) pay satırı yazmaz; `fra_margins` `impedance_<cihaz>` izini reddeder.
+- `analyze_loop_stability` aracı düğüm verilmezse koşumun `.fra_*.raw` dosyalarını okur, düğüm verilirse yukarıdaki `.ac` yöntemini kullanır.
+- `.fra` ile birlikte `.tran` ya da `.ac` "More than one analysis specified." hatası verir.
+- Testler LTspice 26.2.1 loglarıyla: kapalı biçimle sınanan üç kutuplu döngü, ADI'nin LTC3306A örneği ve bütün hata biçimleri ([tests/test_fra.py](../tests/test_fra.py)).
+- Uçtan uca örnek: [examples/24_fra_loop_gain.py](../examples/24_fra_loop_gain.py) FRA'yı, `.ac` yöntemini ve kapalı biçimi karşılaştırır; ADI'nin LTC3306A örneğinde `.fra savestate` / `loadstate`'i ölçer.
+
 ### Sonuçları spec'lerle doğrulama
 
 Devrenin çalışıp çalışmadığına sayılara bakarak değil, önceden yazılmış sınırlarla karar verilir. `check_specs` `.meas` sonuçlarını `min`/`max` sınırlarıyla karşılaştırır; `verify_specs` aracı aynısını model için simüle edilmiş bir devrenin logundan yapar (genişletilmiş küme).
@@ -306,6 +331,30 @@ report = check_specs([run.measurements], specs)
 - `numerical_check` ile araç devreyi iki kez daha koşar, `reltol=1e-4` ile ve Gear ile, sıkıştırma kapalı (`plotwinsize=0`), ve her ölçümün en büyük değişimini koruma bandına ekler. `reltol` bir doğruluk garantisi değildir; çözücü ayarının etkisi varsayılmaz, ölçülür. Yeniden koşum başarısızsa ya da logunda Gear görünmüyorsa spec doğrulanamaz.
 - Köşeler: tek koşum tolerans, sıcaklık ve besleme köşeleri hakkında bir şey söylemez. Bu yüzden araç yalnız tek koşum sınandıysa uyarır (bir spec zaten kaldıysa uyarmaz). Köşeleri `.step` ile ya da `simulate_monte_carlo` ile koşun. Her sonuç en kötü adımının `.step` değerlerini logdan okuyup `worst_params`'ta verir.
 - Önce modeli doğrulayın. `model_specs` modelin kendisi için aynı biçimde sınırlar alır ve onu datasheet'ine karşı sınar, örneğin op-amp'ın GBW'sini ya da regülatörün dropout'unu. Bu sınırlar `model_circuit`'te ölçülür (varsayılan olarak aynı devre). Hepsi geçmezse tasarımın `PASS` sonuçları `UNVERIFIED` olur, çünkü kimsenin sınamadığı bir modele dayanırlar; `FAIL` kalır. Kodda `require_model(report, model_report)` aynısını yapar.
+
+### Tezgâh ölçümünü simülasyonla karşılaştırma
+
+Simülasyon ölçüm değildir: rapor donanımda ölçülecekleri listeler. O ölçümler gelince `compare_bench` her okumayı aynı
+adlı `.meas` sonucunun yanına koyar ve `check_specs`'in kurallarıyla karar verir. |tezgâh - simülasyon| <=
+U_tezgâh + U_model ise okuma uyumludur (belirsizlikler doğrusal toplanır, sınır dahil). Hiç belirsizlik verilmemişse
+karar yoktur (UNVERIFIED): sıfır belirsizlikle her fark uyumsuzluk olurdu. `specs` verilirse tezgâh değeri sınırlarla
+da sınanır; cihazın belirsizliği koruma bandına eklenir.
+
+```python
+from ltspice_llm import BenchReading, bench_study, compare_bench, load_bench_readings
+
+readings = load_bench_readings("bench.csv")  # name,value,unit,uncertainty,conditions,instrument,date,source
+# ya da: [BenchReading("ripple", 0.018, "V", uncertainty=0.001, conditions="VIN 12 V, 2 A", instrument="LAB-42")]
+result = adapter.run_netlist(netlist, circuit_name="buck")
+comparison = compare_bench(readings, result, specs={"ripple": {"max": 0.030, "source": "R-12"}},
+                           model_uncertainty={"ripple": "2m"})
+comparison["agreement"], comparison["spec_verdict"]  # PASS / FAIL / UNVERIFIED
+report.add_study(bench_study(comparison, unit="mV", scale=1e-3))  # "Donanımda ölçülenler" bölümü
+```
+
+Tezgâh değerleri cihazın ya da tablonun dışa aktardığı düz sayılardır; SPICE çarpanı okunmaz (`1M` SPICE'ta mili,
+laboratuvar notunda çoğunlukla mega). `;` ile ayrılmış CSV'de (Türkçe Excel) ondalık ayraç virgüldür. Steplenmiş
+koşumda `step` tezgâh koşullarına karşılık gelen adımı seçer; adım ortalaması kullanılmaz.
 
 ### Karttan iz yolu okuma (KiCad)
 
@@ -529,6 +578,11 @@ göre **1,95x** yavaş koşuyor ve tüm çekirdekler ortak 15 W bütçeyi payla�
 | --- | --- | --- | --- | --- |
 | Hızlanma (en kötü tekrar) | **2,39x** | 2,38x | 1,79x | 1,93x |
 
+Hibrit olmayan bir masaüstü işlemcide sonuç tersine döner. AMD Ryzen 5 5600X (6 çekirdek / 12 mantıksal işlemci),
+LTspice 26.2.1, aynı 12 işlik yük, en kötü tekrar: 4 × 3 → 3,06x, 6 × 2 → 3,91x, 12 × 1 → **6,19x**
+(`python examples/10_performance_fast_paths.py --scaling`). Varsayılan 4 örnek bu makinede kazancın yarısını bırakır;
+çok sayıda bağımsız devrede `run_batch(jobs, max_workers=...)` değerini kendi makinenizde ölçerek seçin.
+
 > Tek bir devrenin parametre taraması için `run_batch` değil **`run_sweep`** kullanın: LTspice'ın kendi
 > `.step`'i tek süreçte koşar.
 
@@ -614,6 +668,8 @@ python scripts/isolation.py [hedef ...]    # her test tek başına: önceki test
 Uyarılar hata sayılır ve tek test 120 sn'de kesilir (`pyproject.toml`). `tests/test_properties.py` Hypothesis
 property testleridir; `HYPOTHESIS_PROFILE=ci` ile 1000 örnek dener.
 
+**CI neden LTspice koşmuyor?** GitHub Actions işleri yalnız LTspice gerektirmeyen testleri koşar; LTspice'lı kapı (`--full`) geliştiricinin kendi makinesinde koşar. LTspice'ın lisansı (ADI Software License Agreement, LTspice klasöründeki `License.txt`) kurum içi kullanıma izin verir (§1). §4 yazılımı herhangi bir üçüncü tarafa kullandırmayı (time-sharing dahil) ve dağıtmayı yasaklar: kurulum dosyasını önbelleğe ya da artefakta koyan herkese açık bir iş akışı onu dağıtır, GitHub'ın barındırdığı makinelerde koşmak da üçüncü tarafa kullandırma sayılabilir. §5 benchmark ve karşılaştırma sonuçlarının ADI'nin yazılı izni olmadan yayımlanmasını yasaklar; herkese açık bir deponun CI kayıtları herkese açıktır. Bu lisansın bir okumasıdır, hukuki görüş değildir; ADI'nin yazılı izni bunu değiştirir.
+
 | Dosya | LTspice gerekir mi? |
 | --- | --- |
 | `test_integration_ltspice.py`, `test_integration_reference.py`, `test_adapter.py` | Evet (kurulu değilse atlanır) |
@@ -633,15 +689,15 @@ yasak çağrıları ve çağrı sayılarını denetler. Hata ayıklama için gdb
 ## ⚠️ Bilinen Sınırlamalar
 
 - `optimize_single_parameter` tek parametre ve monoton ölçüm içindir; ikili arama sırasal olduğu için iterasyonları paralelleştirilemez. Birden çok parametre ve hedef için `optimize_multi_parameters` (Nelder-Mead) kullanın.
-- Paralellik ölçümleri tek bir makinede (i7-1255U, hibrit 2P+8E) yapılmıştır; kazanç işlemciye çok bağlıdır. `.options threads=N` LTspice'ta belgelenmemiş bir direktiftir; LTspice 26.1.1'de doğrulanmıştır, başka sürümlerde davranışı değişebilir.
+- Paralellik ölçümleri iki makinede (i7-1255U, hibrit 2P+8E; Ryzen 5 5600X, 6 çekirdek / 12 mantıksal işlemci) yapılmıştır; kazanç işlemciye çok bağlıdır (Performans bölümü). `.options threads=N` LTspice'ta belgelenmemiş bir direktiftir; LTspice 26.1.1 ve 26.2.1'de doğrulanmıştır (`examples/12_ltspice_reference_checks.py`), başka sürümlerde davranışı değişebilir.
 - Kilitlenme koruması yalnızca bu kütüphane üzerinden başlatılan koşumları (aynı kullanıcı, aynı `LTSPICE_LLM_SLOT_DIR`) koordine eder. LTspice arayüzünde elle başlatılan simülasyonlar ya da başka araçların LTspice koşumları bütçeye dahil değildir; bunlara karşı yalnızca takılma bekçisi devrededir. `open_in_gui` ile açılan LTspice penceresinin iş parçacığı sayısı da kontrol edilemez.
 - Takılma bekçisi ilerlemeyi dosya büyümesinden anlar. Çalışma noktası hesabı `stall_timeout`'tan uzun süren çok büyük bir devre yanlışlıkla takılmış sayılıp `threads=1` ile yeniden koşturulabilir (sonuç yine doğrudur, yalnızca yavaşlar); böyle devrelerde `stall_timeout` değerini artırın.
 - `save_signals` ile budama yapıldığında `.meas` satırlarında geçen sinyaller otomatik korunur, ancak `.meas` dışında kalan bir sinyali sonradan çizdirmek isterseniz simülasyonu yeniden koşturmanız gerekir.
 - AC `.meas` sonuçlarının birimi `.options meascplxfmt`'e bağlıdır: varsayılan (bode) biçimde `mag()` dB, polar/cartesian'da doğrusal döner. Biçimden bağımsız kesin değer için `read_measure_db(result.db_path)` kullanın.
 - `inspect_schematic`/`schematic_to_netlist` yerel sembolleri bulabilmek için şemanın geçici bir kopyasını kendi klasörüne yazar ve hemen siler (LTspice 26.1.1'de `-I<yol>` anahtarı çalışmıyor). Klasör yazılamıyorsa kopya çalışma alanında çevrilir ve yalnızca standart semboller çözülür.
-- LTspice 26.1.1 arayüzsüz koşumda (`-b`) bulunamayan bir sembolü uyarısız atlar: o eleman netliste girmez, logda iz kalmaz ve koşum başarılı görünür. Dosya yoluyla verilen şema bu yüzden kendi klasöründe koşulur; klasöre yazılamayıp çalışma alanına düşülürse ya da sembol gerçekten yoksa sonuç yanlış devreye aittir. Şüphede `inspect_schematic` kullanın: aynı durumda netlist üretmez ve hata verir.
-- `.op` ile `.step` birlikteyken LTspice `.meas`'i adım başına değil adım ekseninde bir kez yazar (26.1.1 logu: `vout: V(out)=6.66666650772 at 1000`); adım başına ölçüm için `.tran` ya da `.dc` kullanın.
+- LTspice 26.1.1 ve 26.2.1 arayüzsüz koşumda (`-b`) bulunamayan bir sembolü uyarısız atlar: o eleman netliste girmez, logda iz kalmaz ve koşum başarılı görünür. Dosya yoluyla verilen şema bu yüzden kendi klasöründe koşulur; klasöre yazılamayıp çalışma alanına düşülürse ya da sembol gerçekten yoksa sonuç yanlış devreye aittir. Şüphede `inspect_schematic` kullanın: aynı durumda netlist üretmez ve hata verir.
+- `.op` ile `.step` birlikteyken LTspice `.meas`'i adım başına değil adım ekseninde bir kez yazar (26.1.1 logu: `vout: V(out)=6.66666650772 at 1000`; 26.2.1'de de aynı, `examples/12`); adım başına ölçüm için `.tran` ya da `.dc` kullanın.
 - AC `.raw` özeti yalnızca genlik (magnitude) verir. Steplenmiş `.raw` özeti ilk 3 adımla, grafikler ilk 8 adımla sınırlıdır.
-- macOS (`LTspice.app`) ve `LTSPICE_EXE` ile Linux/Wine desteği koda eklenmiştir ancak bu ortamlarda denenmemiştir; testler yalnızca Windows + LTspice 26.1.1 üzerinde çalıştırılmıştır.
+- macOS (`LTspice.app`) ve `LTSPICE_EXE` ile Linux/Wine desteği koda eklenmiştir ancak bu ortamlarda denenmemiştir; testler yalnızca Windows'ta LTspice 26.1.1 ve 26.2.1 ile çalıştırılmıştır.
 - Araç katmanı LLM'in netlistini simülasyondan önce `netlist.file_access_problems` ile denetler (ADI belgelerindeki dosya erişimleri): dosya yazan `.wave`, `.savebias`, `.savestate` ve `.tran ... savestate` reddedilir; `.include`/`.lib`/`.loadstate`, `file=` ve `wavefile=` yalnızca mutlak yol, `~`, `..` ya da ortam değişkeni (`%VAR%`; LTspice 26.1.1 `.include` yolunda açıyor, `examples/12` S3) gösteriyorsa reddedilir. Parametre değerleri uygulandıktan sonraki metin denetlenir. Girdi güvenilirse `handle_tool_call(..., allow_file_access=True)` ya da `AutonomousCircuitAgent(allow_file_access=True)`. `LTSpiceAdapter.run_netlist`'i doğrudan çağıran kod denetlenmez.
 - Araç şemalarının OpenAI/Anthropic/Gemini biçimleri sağlayıcı dokümantasyonuna göre üretilir; canlı API'lerle otomatik test edilmez.

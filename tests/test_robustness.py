@@ -13,6 +13,7 @@ import json
 import os
 import signal
 import subprocess
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -619,6 +620,52 @@ def test_ac_summary_stays_a_plain_mean_over_the_frequency_points():
     summary = RawParser.summarize_file(raw_path)["V(out)"]
     assert summary.is_complex
     assert summary.mean_val == pytest.approx(np.mean(1 / np.sqrt(1 + (f / fc) ** 2)), rel=1e-6)
+
+
+def test_ac_summary_phase_wraps_like_ltspice_and_peaks_inside_the_band(tmp_path):
+    """Kayıt ref26_ac_loop3.raw (examples/14, üç kutuplu döngü, Middlebrook: Vinj x y AC 1; R = 1k, C = 159.155n,
+    .step param kloop list 4 16). Elle: V(x) - V(y) = 1, V(y) = -k·H³·V(x) → V(x) = 1/(1 + T), T = k·H³,
+    H = 1/(1 + j·f/f0), f0 = 1/(2π·R·C). k = 16'da |T(f180)| = 16/8 = 2, 1 + T = -1: faz ±180°'den geçer, uçlar bandın
+    içinde ve (-180°, 180°] aralığındadır (LTspice'ın gösterdiği gibi, sarılmış)."""
+    from ltspice_llm.parser import open_raw, raw_axis_values
+
+    raw_path = tmp_path / "loop3.raw"  # spicelib adımları yanındaki aynı adlı .log'tan okur
+    shutil.copy(DATA / "ref26_ac_loop3.raw", raw_path)
+    shutil.copy(DATA / "ref26_ac_loop3.log.txt", raw_path.with_suffix(".log"))
+    f = np.abs(raw_axis_values(open_raw(raw_path), step=1))
+    t = 16 / (1 + 1j * f * 2 * np.pi * 1e3 * 159.155e-9) ** 3
+    expected = np.degrees(np.angle(1 / (1 + t)))
+    assert expected.max() > 170 and expected.min() < -170 and 0 < expected.argmax() < len(f) - 1
+    out = RawParser.summarize_file(raw_path)["V(x) [step 2]"]
+    assert out.phase_max_deg == pytest.approx(expected.max(), abs=1e-2)
+    assert out.phase_min_deg == pytest.approx(expected.min(), abs=1e-2)
+
+
+def test_ac_summary_carries_the_phase():
+    """AC özetinde genliğin yanında faz, LTspice'ın gösterdiği gibi (-180°, 180°]. Kayıt ref26_ac_rc.raw (examples/14
+    ``mean``, R1 = 1k, C1 = 159n, .ac dec 10 10 100k). Elle: ∠H(f) = -atan(f/fc), |H(f)| = 1/√(1 + (f/fc)²); faz en
+    büyük 10 Hz'te, en küçük 100 kHz'te. Önizlemenin her fazı aynı noktadaki genlikle tutarlı: tan(-∠H) = √(1/|H|² - 1)
+    (hangi noktaların seçildiğinden bağımsız). İdeal kaynağın V(in) fazı 0."""
+    from ltspice_llm.parser import open_raw, raw_axis_values
+
+    raw_path = DATA / "ref26_ac_rc.raw"
+    f = np.abs(raw_axis_values(open_raw(raw_path)))
+    fc = 1 / (2 * np.pi * 1e3 * 159e-9)
+    summaries = RawParser.summarize_file(raw_path)
+    out = summaries["V(out)"]
+    assert out.phase_max_deg == pytest.approx(-np.degrees(np.arctan(f[0] / fc)), abs=1e-4)
+    assert out.phase_min_deg == pytest.approx(-np.degrees(np.arctan(f[-1] / fc)), abs=1e-4)
+    mags = np.array(out.downsampled_points)
+    assert len(out.phase_points_deg) == len(mags) == 15
+    assert out.phase_points_deg == pytest.approx(list(-np.degrees(np.arctan(np.sqrt(1 / mags ** 2 - 1)))), abs=1e-3)
+    data = out.to_dict()
+    assert data["phase_min_deg"] == pytest.approx(out.phase_min_deg, rel=1e-5)
+    assert data["phase_max_deg"] == pytest.approx(out.phase_max_deg, rel=1e-5)
+    assert data["sampled_phase_preview_deg"] == pytest.approx(out.phase_points_deg, rel=1e-3)
+    vin = summaries["V(in)"]
+    assert vin.phase_min_deg == 0.0 and vin.phase_max_deg == 0.0
+    # Gerçel (.tran) izde faz alanı yok
+    assert "phase_min_deg" not in RawParser.summarize_file(FLOW_RAW)["V(out)"].to_dict()
 
 
 def test_plot_of_several_signals_reads_the_raw_file_once(raw_reads, tmp_path):

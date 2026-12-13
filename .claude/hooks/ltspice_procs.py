@@ -22,7 +22,7 @@ KNOWN_EXES = [
     Path(r"C:\Program Files (x86)\LTC\LTspiceXVII\XVIIx64.exe"),
 ]
 
-LtspiceProc = namedtuple("LtspiceProc", "pid parent_pid gui parent_cmdline")
+LtspiceProc = namedtuple("LtspiceProc", "pid parent_pid gui parent_cmdline mcp_server")
 
 
 class _PROCESSENTRY32W(ctypes.Structure):
@@ -128,14 +128,19 @@ def ltspice_processes():
         return []
     gui = _pids_with_visible_window(set(pids))
     return [
-        LtspiceProc(pid, ppid, pid in gui, "" if pid in gui else process_cmdline(ppid))
+        LtspiceProc(pid, ppid, True, "", False) if pid in gui else
+        LtspiceProc(pid, ppid, False, process_cmdline(ppid), "-mcpserver" in process_cmdline(pid).lower().split())
         for pid, ppid in sorted(pids.items())
     ]
 
 
 def batch_processes():
-    """Penceresiz (batch, ``-b``) LTspice süreçleri."""
-    return [p for p in ltspice_processes() if not p.gui]
+    """
+    Penceresiz (batch, ``-b``) LTspice süreçleri. LTspice'ın MCP köprüsünün (``ltspice-mcp-bridge.exe``) açtığı
+    penceresiz ``LTspice.exe -mcpserver`` sayılmaz: köprü kapanana kadar boşta bekleyen bir sunucudur, batch koşum
+    değildir (ölçüm 2026-12-08, LTspice 26.2.1). Sayılsaydı MCP'li her oturumda LTspice'lı pytest engellenirdi.
+    """
+    return [p for p in ltspice_processes() if not p.gui and not p.mcp_server]
 
 
 def owned_by_pytest(proc):

@@ -14,6 +14,7 @@ Rapor: ``reports/12_ltspice_reference_checks.html``.
 import math
 import os
 import shutil
+import codecs
 import sys
 import tempfile
 from pathlib import Path
@@ -44,6 +45,7 @@ from ltspice_llm.report import (  # noqa: E402
     Table,
     log_facts,
 )
+from ltspice_llm.schematic import encode_asc_text  # noqa: E402
 
 # LTspice'ın okuduğu sayı yazımları (ADI SPICE-SYNTAX-REFERENCE "Engineering Multipliers", "Important Rules").
 # Beklenen değer yazılmaz: LTspice'ın okuduğu değer ölçülür ve parse_spice_value ile karşılaştırılır.
@@ -128,6 +130,28 @@ def main():
     check("'4Farads' = 4 fF (F femto okunur, 'arads' yok sayılır)", abs(ic / (2 * 3.141592653589793e3 * 4e-15) - 1) < 1e-6,
           f"|I(C1)| @1 kHz = {ic:g} A  (2*pi*f*4f = 2.513e-11)")
 
+    # Gömülü ondalık (SPICE-SYNTAX-REFERENCE "Important Rules": 6K34 = 6.34K, "works for all multipliers"): 4M7 = 4.7m.
+    # Ondalıklı ve işaretli sayıda ADI bir şey söylemiyor; number_tail_warnings'in değeri bu ölçüme dayanır.
+    rkm = {"4M7": 4.7e-3, "1.5M7": 2.2e-3, "-1M5": -0.5e-3, ".1M5": 0.1e-3, "1.M5": 1e-3}
+    r_rkm = {v: 1 / run(f"* r\nV1 a 0 1\nR1 a 0 {v}\n.tran 1u\n.meas tran ir AVG I(R1)\n.end\n", f"m_rkm{i}")
+             .measurements["ir"] for i, v in enumerate(rkm)}
+    bad_rkm = run("* r\nV1 a 0 1\nR1 a 0 4M7Ohm\n.op\n.end\n", "m_rkm_ohm")
+    check("Gömülü ondalık: rakamlar işaretli sayıya eklenir (4M7 = 4.7m, 1.5M7 = 2.2m, -1M5 = -0.5m); sayı noktayla "
+          "başlar ya da biterse yok sayılır (.1M5 = 0.1m, 1.M5 = 1m); '4M7Ohm' hata",
+          all(abs(r_rkm[v] / r - 1) < 1e-6 for v, r in rkm.items()) and not bad_rkm.success,
+          ", ".join(f"R({v}) = {r:g} Ω" for v, r in r_rkm.items())
+          + f"; 4M7Ohm: {'hata' if not bad_rkm.success else 'geçti'}")
+
+    # reject_number_tails (SPICE-SYNTAX-REFERENCE; TROUBLESHOOTING-GUIDE "Confirm with reject_number_tails"): tanınmayan
+    # her kuyruk hata; ADI'ye göre doğru kodlanmış µ geçer, bozuk 'Âµ' hata verir
+    tails = {form: run(f"* t\n.options reject_number_tails\nV1 a 0 {v}\nC1 a 0 {c}\n.op\n.end\n", f"m_rt{i}")
+             for i, (form, v, c) in enumerate((("100pF", "1", "100pF"), ("5V", "5V", "100p"), ("1Âµ", "1", "1Âµ"),
+                                                ("1µ", "1", "1µ"), ("100p", "1", "100p")))}
+    rejected = {form: not r.success and any("reject_number_tails" in e for e in r.errors) for form, r in tails.items()}
+    check("reject_number_tails: '100pF', '5V' ve bozuk 'Âµ' hata; doğru 'µ' ve '100p' geçer",
+          rejected["100pF"] and rejected["5V"] and rejected["1Âµ"] and tails["1µ"].success and tails["100p"].success,
+          "; ".join(f"'{f}': {'hata' if r else ('geçti' if tails[f].success else 'başka hata')}" for f, r in rejected.items()))
+
     # 2. .asc kodlaması (SCHEMATIC-REFERENCE: File Encoding — Critical)
     for enc in ("cp1252", "utf-16-le"):
         src = work / f"rc_{enc}.asc"
@@ -143,6 +167,36 @@ def main():
     log = LogParser.read_text(u.log_path) if u.log_path else ""
     check("UTF-8 .asc'yi LTspice yanlış okur (referans doğru)", "FAIL" in log,
           f"adaptörle, baytlar değişmeden: 'tau' ölçümü {'FAIL' if 'FAIL' in log else 'üretildi'} ('1Âµ' = 1 F)")
+    # Yunanca μ (U+03BC) cp1252'de yok: encode_asc_text onu UTF-16LE yazar. UTF-8'de (CE BC) LTspice 'Î¼' okur
+    # (ADI TROUBLESHOOTING-GUIDE "Mis-Encoded Micro Sign", 2026-11-28); scripts/check.py bu baytları arar.
+    greek = RC_ASC.replace("SYMATTR Value 1µ", "SYMATTR Value 1μ")
+    g16 = work / "rc_greek_utf16.asc"
+    g16.write_bytes(encode_asc_text(greek))
+    tau = ad.run_netlist(g16, circuit_name="rc_greek_utf16").measurements.get("tau")
+    check("encode_asc_text'in yazdığı Yunanca '1μ' (UTF-16LE) doğru okunuyor",
+          g16.read_bytes()[:2] == "V".encode("utf-16-le") and tau is not None and abs(tau / 1e-3 - 1) < 1e-3,
+          f"tau = {tau} s (beklenen R*C = 1 ms)")
+    g8 = work / "rc_greek_utf8.asc"
+    g8.write_bytes(greek.encode("utf-8"))
+    g = ad.run_netlist(g8, circuit_name="rc_greek_utf8")
+    log = LogParser.read_text(g.log_path) if g.log_path else ""
+    # Başarısızlığın nedeni bozuk değer mi: LTspice'ın kendi netlisterindeki C1 satırı (ADI README: 'Î¼' ara)
+    c1 = next((ln for ln in ad.schematic_to_netlist(g8).splitlines() if ln.startswith("C1 ")), "")
+    check("UTF-8 Yunanca μ'yü LTspice yanlış okur (referans doğru)", "FAIL" in log and c1.endswith(" 1Î¼"),
+          f"'tau' ölçümü {'FAIL' if 'FAIL' in log else 'üretildi'}; netlist: '{c1}' ('1Î¼' = 1 F)")
+    # BOM'lu UTF-16LE: run_netlist BOM'u atıp okur, ama LTspice'ın kendi netlisteri (GUI'nin ayrıştırıcısı) dosyayı
+    # olduğu gibi alır. scripts/check.py bu dosyayı bildirir; LTspice ve encode_asc_text BOM'suz yazar.
+    bom = work / "rc_utf16_bom.asc"
+    bom.write_bytes(codecs.BOM_UTF16_LE + RC_ASC.encode("utf-16-le"))
+    try:
+        ad.schematic_to_netlist(bom)
+        bom_error = ""
+    except RuntimeError as ex:
+        bom_error = str(ex)
+    check("BOM'lu UTF-16 .asc'yi LTspice'ın netlisteri reddeder (kapı bildirir)",
+          "Unknown schematic syntax" in bom_error,
+          "netlister: " + ("hata yok, netlist üretti" if not bom_error else "'Unknown schematic syntax'"
+                           if "Unknown schematic syntax" in bom_error else bom_error[:120]))
 
     # 3. Zaman adımı / yakınsama: ölümcül olmayan bildirimler ve gerçek hatalar
     z = run("* z\nV1 in 0 PULSE(0 1 0 0 0 50n 100n)\nR1 in out 1k\nC1 out 0 1p\n.tran 1u\n"

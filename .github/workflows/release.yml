@@ -1,0 +1,40 @@
+name: release
+
+# Paketi (sdist + wheel) kurar, denetler ve iş akışının artefaktı olarak saklar. PyPI'a YAYIMLAMAZ: yayımlama ayrı bir
+# karar. Etiket sürümle aynı olmalı (v1.8.0 <-> ltspice_llm.__version__ = "1.8.0").
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Araçlar
+        run: python -m pip install --upgrade build twine
+      - name: Etiket ile paket sürümü aynı
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(python -c "import re; print(re.search(r'__version__ = \"([^\"]+)\"', open('ltspice_llm/__init__.py', encoding='utf-8').read()).group(1))")
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "etiket ${GITHUB_REF_NAME}, paket ${version}"; exit 1; }
+      - name: Kur
+        run: python -m build
+      - name: Meta veri (PyPI'ın README ve lisans denetimi)
+        run: python -m twine check --strict dist/*
+      - name: Wheel temiz ortamda kurulur ve içe aktarılır
+        run: |
+          python -m venv /tmp/wheel-env
+          /tmp/wheel-env/bin/pip install dist/*.whl
+          /tmp/wheel-env/bin/python -c "import ltspice_llm; print(ltspice_llm.__version__)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/

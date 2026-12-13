@@ -1,0 +1,19 @@
+LTspice 26.2.1 for Windows
+Circuit: C:\ws\ref26_fra_loop3_k05.net
+Start Time: Thu Dec 10 10:56:19 2026
+Options:threads=1
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = trap
+.OP point found by inspection.
+.OP point found by inspection.
+FRA @1: 91 frequencies analyzed, 1 Hz to 1e+09 Hz, starting at t = 4.88281e-11 seconds.
+
+Files loaded:
+C:\ws\ref26_fra_loop3_k05.net
+
+FRA Instance @1: Phase Margin and Gain Margin not measured (gain does not fall through 0dB).
+
+Total elapsed time: 0.036 seconds.

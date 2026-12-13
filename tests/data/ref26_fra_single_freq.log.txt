@@ -1,0 +1,11 @@
+LTspice 26.2.1 for Windows
+Circuit: C:\ws\ref26_fra_single_freq.net
+Start Time: Thu Dec 10 10:56:24 2026
+Options:threads=1
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = trap
+Error: Instance @1: only one frequency is to be analyzed ("fstart" = "fend"), so the sweep has to be laid out in full: an amplitude ("pp", or "pp0"), "tsettle", "delay" and "tavgmin". Small-signal AC, which measures a circuit that does not switch, needs a range of frequencies.
+Total elapsed time: 0.017 seconds.
