@@ -41,7 +41,9 @@ dev = [
     # tests/test_provider_schemas.py: araç şemaları resmî SDK'ların tür tanımlarıyla, çevrimdışı (sınanan sürümler)
     "anthropic>=2.19",
     "openai>=3.66",
-    "google-genai>=3.9",
+    # google-genai 2.34.0 Python 3.10 desteğini bıraktı (PyPI requires_python); 3.10 için son sürüm 2.33.0
+    "google-genai>=3.9; python_version >= '3.11'",
+    "google-genai>=2.33; python_version < '3.11'",
     "jsonschema>=4.26",
     "pytest>=8.0.0",
     "pytest-cov>=4.0.0",

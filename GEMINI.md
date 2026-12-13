@@ -208,6 +208,11 @@ floor/ceil, `.1u`/`4k7` yazımı) yeşil testlerin altında duruyordu (2026-10-0
   başlatıyordu ve orada takıldı. LTspice testi sabit bir `threads` bekleyecekse 1 seç: kırpma onu değiştirmez ve
   LTspice'a çekirdekten fazla iş parçacığı verilmez. Yerel kapı yine de CI'ın kendisi değildir: push'tan sonra CI
   sonucuna bak (`gh run list`; kırık job'ın kaydı `gh run view <id> --log-failed`).
+
+  Bağımlılık ekler ya da alt sınırını yükseltirken CI'ın en eski Python'unda (3.10) kurulabildiğini gör:
+  `pip install --dry-run --ignore-installed --target <geçici> --python-version 3.10 --only-binary=:all: "<paket>>=<sürüm>"`.
+  `google-genai>=3.9` yalnız 3.11+ için yayımlanmıştı; yerelde 3.12 kurulu olduğundan görünmedi, 3.10 işleri kurulumda
+  düştü (2026-12-13).
 - Test gücü: `python scripts/mutants.py`. Bir hata düzelttiğinde kataloğa "düzeltmeyi geri al" mutantını ekle;
   hepsi ölmeli. Mutantı yalnız LTspice'ın kurulu verisine bakan bir test öldürüyorsa `NEEDS_LTSPICE_DATA`'ya yaz: veri
   yokken test atlanır, mutant sağ kalmış görünür ve LTspice'sız haftalık iş kırmızı olur. Test değişikliklerinden
